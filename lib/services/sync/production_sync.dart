@@ -14,6 +14,20 @@
 
 part of '../sync_service.dart';
 
+class _RecentProductionReport {
+  final String machineName;
+  final String clientName;
+  final String productName;
+  final DateTime timestamp;
+
+  _RecentProductionReport({
+    required this.machineName,
+    required this.clientName,
+    required this.productName,
+    required this.timestamp,
+  });
+}
+
 mixin ProductionSync on SyncServiceBase {
   // ─── حقول القنوات ────────────────────────────────────────────────
   RealtimeChannel? _productionChannel;
@@ -25,6 +39,72 @@ mixin ProductionSync on SyncServiceBase {
   RealtimeChannel? _dieCuttingProductionChannel;
   RealtimeChannel? _stapleProductionChannel;
   RealtimeChannel? _stapleArchivedReportsChannel;
+
+  // ─── تتبع تقارير الإنتاج الواصلة حديثاً لمنع إشعار "إلغاء أوردر" الكاذب ───
+  final List<_RecentProductionReport> _recentProductionReports = [];
+
+  void _recordRecentProductionReport({
+    required String machineName,
+    required String clientName,
+    required String productName,
+  }) {
+    final now = DateTime.now();
+    _recentProductionReports.removeWhere(
+      (entry) => now.difference(entry.timestamp) > const Duration(seconds: 30),
+    );
+    _recentProductionReports.add(
+      _RecentProductionReport(
+        machineName: machineName.trim().toLowerCase(),
+        clientName: clientName.trim().toLowerCase(),
+        productName: productName.trim().toLowerCase(),
+        timestamp: now,
+      ),
+    );
+  }
+
+  bool _hasRecentProductionReport({
+    required String machineName,
+    required String clientName,
+    required String productName,
+    Duration window = const Duration(seconds: 10),
+  }) {
+    final now = DateTime.now();
+    _recentProductionReports.removeWhere(
+      (entry) => now.difference(entry.timestamp) > const Duration(seconds: 30),
+    );
+
+    final normMachine = machineName.trim().toLowerCase();
+    final normClient = clientName.trim().toLowerCase();
+    final normProduct = productName.trim().toLowerCase();
+
+    for (final entry in _recentProductionReports) {
+      if (now.difference(entry.timestamp) > window) continue;
+
+      final machineMatch = normMachine.isNotEmpty &&
+          entry.machineName.isNotEmpty &&
+          entry.machineName == normMachine;
+      final clientMatch = normClient.isNotEmpty &&
+          entry.clientName.isNotEmpty &&
+          entry.clientName == normClient;
+      final productMatch = normProduct.isNotEmpty &&
+          entry.productName.isNotEmpty &&
+          entry.productName == normProduct;
+
+      if (machineMatch && clientMatch) return true;
+      if (clientMatch && (normMachine.isEmpty || entry.machineName.isEmpty)) {
+        return true;
+      }
+      if (machineMatch && (normClient.isEmpty || entry.clientName.isEmpty)) {
+        return true;
+      }
+      if (machineMatch && productMatch) return true;
+      if (clientMatch && productMatch) return true;
+      if (normMachine.isEmpty && normClient.isEmpty && normProduct.isEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   // ─── مساعد: هل يجب تخطي الإشعار (صاحب العملية على Windows)؟ ────────────
   // على Windows: نتجاهل الإشعار فقط إذا كان created_by = المستخدم الحالي
@@ -804,47 +884,55 @@ mixin ProductionSync on SyncServiceBase {
         await box.put(syncId, StapleProductionReport.fromJson(record));
         debugPrint('✅ [staple_production_reports] تم حفظ محلياً: $syncId');
 
-        // ─── إشعار Windows عند انتهاء أوردر استابل (INSERT فقط) ──
-        if (payload.eventType == PostgresChangeEvent.insert &&
-            !_isOwnAction(record)) {
+        // ─── تسجيل وصول تقرير استابل حديث لمنع إشعار إلغاء الأوردر الكاذب ──
+        if (payload.eventType == PostgresChangeEvent.insert) {
           final machineName = record['machine_name']?.toString() ?? '';
           final clientName = record['client_name']?.toString() ??
               record['customer_name']?.toString() ?? '';
           final productName = record['product_name']?.toString() ??
               record['item_name']?.toString() ?? '';
-          final quantityRaw =
-              record['quantity'] ?? record['production_quantity'];
-          final quantity = quantityRaw != null ? quantityRaw.toString() : '';
-          const title = "📊 تقرير استابل جديد (انتهى أوردر)";
-          final bodyParts = <String>[
-            if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
-            if (clientName.trim().isNotEmpty) "العميل: $clientName",
-            if (productName.trim().isNotEmpty) "الصنف: $productName",
-            if (quantity.trim().isNotEmpty) "الكمية: $quantity",
-          ];
-          final body = bodyParts.isNotEmpty
-              ? bodyParts.join(' | ')
-              : "تم إضافة تقرير إنتاج استابل جديد";
-          final payloadData = <String, dynamic>{
-            'table_name': 'staple_production_reports',
-            'event_type': 'INSERT',
-            'department': record['department']?.toString() ?? 'staple',
-            'client_name': clientName,
-            'product_name': productName,
-            'sync_id': syncId,
-          };
+          _recordRecentProductionReport(
+            machineName: machineName,
+            clientName: clientName,
+            productName: productName,
+          );
 
-          UIUtils.showTopOverlay(
-            title: title,
-            message: body,
-            onTap: () =>
-                NotificationNavigationService.handleNavigation(payloadData),
-          );
-          UIUtils.showDesktopNotification(
-            title: title,
-            body: body,
-            payloadData: payloadData,
-          );
+          // ─── إشعار Windows عند انتهاء أوردر استابل (INSERT فقط) ──
+          if (!_isOwnAction(record)) {
+            final quantityRaw =
+                record['quantity'] ?? record['production_quantity'];
+            final quantity = quantityRaw != null ? quantityRaw.toString() : '';
+            const title = "📊 تقرير استابل جديد (انتهى أوردر)";
+            final bodyParts = <String>[
+              if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
+              if (clientName.trim().isNotEmpty) "العميل: $clientName",
+              if (productName.trim().isNotEmpty) "الصنف: $productName",
+              if (quantity.trim().isNotEmpty) "الكمية: $quantity",
+            ];
+            final body = bodyParts.isNotEmpty
+                ? bodyParts.join(' | ')
+                : "تم إضافة تقرير إنتاج استابل جديد";
+            final payloadData = <String, dynamic>{
+              'table_name': 'staple_production_reports',
+              'event_type': 'INSERT',
+              'department': record['department']?.toString() ?? 'staple',
+              'client_name': clientName,
+              'product_name': productName,
+              'sync_id': syncId,
+            };
+
+            UIUtils.showTopOverlay(
+              title: title,
+              message: body,
+              onTap: () =>
+                  NotificationNavigationService.handleNavigation(payloadData),
+            );
+            UIUtils.showDesktopNotification(
+              title: title,
+              body: body,
+              payloadData: payloadData,
+            );
+          }
         }
       }
     } catch (e) {
@@ -894,44 +982,52 @@ mixin ProductionSync on SyncServiceBase {
         debugPrint(
             '✅ [die_cutting_production_reports] تم حفظ محلياً: $stableKey');
 
-        if (payload.eventType == PostgresChangeEvent.insert &&
-            !_isOwnAction(record)) {
+        if (payload.eventType == PostgresChangeEvent.insert) {
           final customerName = record['customer_name']?.toString() ?? '';
           final itemName = record['item_name']?.toString() ?? '';
           final machineName = record['machine_name']?.toString() ?? '';
-          final quantityRaw = record['production_quantity'] ?? record['quantity'];
-          final quantity = quantityRaw != null ? quantityRaw.toString() : '';
-          const title = "📊 تقرير تكسير جديد (انتهى أوردر)";
-          final bodyParts = <String>[
-            if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
-            if (customerName.trim().isNotEmpty) "العميل: $customerName",
-            if (itemName.trim().isNotEmpty) "الصنف: $itemName",
-            if (quantity.trim().isNotEmpty) "الكمية: $quantity",
-          ];
-          final body = bodyParts.isNotEmpty
-              ? bodyParts.join(' | ')
-              : "تم إضافة تقرير إنتاج تكسير جديد";
-          final payloadData = <String, dynamic>{
-            'table_name': 'die_cutting_production_reports',
-            'event_type': 'INSERT',
-            'department': record['department']?.toString() ?? 'crushing',
-            'client_name': customerName,
-            'product_name': itemName,
-            'sync_id': stableKey,
-          };
-
-          UIUtils.showTopOverlay(
-            title: title,
-            message: body,
-            onTap: () =>
-                NotificationNavigationService.handleNavigation(payloadData),
+          _recordRecentProductionReport(
+            machineName: machineName,
+            clientName: customerName,
+            productName: itemName,
           );
 
-          UIUtils.showDesktopNotification(
-            title: title,
-            body: body,
-            payloadData: payloadData,
-          );
+          if (!_isOwnAction(record)) {
+            final quantityRaw =
+                record['production_quantity'] ?? record['quantity'];
+            final quantity = quantityRaw != null ? quantityRaw.toString() : '';
+            const title = "📊 تقرير تكسير جديد (انتهى أوردر)";
+            final bodyParts = <String>[
+              if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
+              if (customerName.trim().isNotEmpty) "العميل: $customerName",
+              if (itemName.trim().isNotEmpty) "الصنف: $itemName",
+              if (quantity.trim().isNotEmpty) "الكمية: $quantity",
+            ];
+            final body = bodyParts.isNotEmpty
+                ? bodyParts.join(' | ')
+                : "تم إضافة تقرير إنتاج تكسير جديد";
+            final payloadData = <String, dynamic>{
+              'table_name': 'die_cutting_production_reports',
+              'event_type': 'INSERT',
+              'department': record['department']?.toString() ?? 'crushing',
+              'client_name': customerName,
+              'product_name': itemName,
+              'sync_id': stableKey,
+            };
+
+            UIUtils.showTopOverlay(
+              title: title,
+              message: body,
+              onTap: () =>
+                  NotificationNavigationService.handleNavigation(payloadData),
+            );
+
+            UIUtils.showDesktopNotification(
+              title: title,
+              body: body,
+              payloadData: payloadData,
+            );
+          }
         }
       }
     } catch (e) {
@@ -1056,52 +1152,60 @@ mixin ProductionSync on SyncServiceBase {
         await box.put(existingKey, reportObj);
         debugPrint('✅ [$tableName] تم حفظ محلياً: $stableKey');
 
-        if (payload.eventType == PostgresChangeEvent.insert &&
-            !_isOwnAction(record)) {
+        if (payload.eventType == PostgresChangeEvent.insert) {
           final productName = record['product']?.toString() ??
               record['product_name']?.toString() ??
               '';
           final machineName = record['machine_name']?.toString() ??
               record['machineName']?.toString() ??
               '';
-          final quantityRaw = record['quantity'] ?? record['production_quantity'];
-          final quantity = quantityRaw != null ? quantityRaw.toString() : '';
-          const title = "📊 تقرير إنتاج جديد (انتهى أوردر)";
-          final bodyParts = <String>[
-            if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
-            if (clientName.toString().trim().isNotEmpty) "العميل: $clientName",
-            if (productName.trim().isNotEmpty) "الصنف: $productName",
-            if (quantity.trim().isNotEmpty) "الكمية: $quantity",
-          ];
-          final body = bodyParts.isNotEmpty
-              ? bodyParts.join(' | ')
-              : "تم إضافة تقرير إنتاج جديد";
-          final dept = record['department']?.toString().trim().isNotEmpty == true
-              ? record['department'].toString().trim()
-              : (tableName == 'line_production_reports'
-                  ? 'production_line'
-                  : 'flexo');
-          final payloadData = <String, dynamic>{
-            'table_name': tableName,
-            'event_type': 'INSERT',
-            'department': dept,
-            'client_name': clientName.toString(),
-            'product_name': productName,
-            'sync_id': stableKey,
-          };
-
-          UIUtils.showTopOverlay(
-            title: title,
-            message: body,
-            onTap: () =>
-                NotificationNavigationService.handleNavigation(payloadData),
+          _recordRecentProductionReport(
+            machineName: machineName,
+            clientName: clientName.toString(),
+            productName: productName,
           );
 
-          UIUtils.showDesktopNotification(
-            title: title,
-            body: body,
-            payloadData: payloadData,
-          );
+          if (!_isOwnAction(record)) {
+            final quantityRaw =
+                record['quantity'] ?? record['production_quantity'];
+            final quantity = quantityRaw != null ? quantityRaw.toString() : '';
+            const title = "📊 تقرير إنتاج جديد (انتهى أوردر)";
+            final bodyParts = <String>[
+              if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
+              if (clientName.toString().trim().isNotEmpty) "العميل: $clientName",
+              if (productName.trim().isNotEmpty) "الصنف: $productName",
+              if (quantity.trim().isNotEmpty) "الكمية: $quantity",
+            ];
+            final body = bodyParts.isNotEmpty
+                ? bodyParts.join(' | ')
+                : "تم إضافة تقرير إنتاج جديد";
+            final dept = record['department']?.toString().trim().isNotEmpty == true
+                ? record['department'].toString().trim()
+                : (tableName == 'line_production_reports'
+                    ? 'production_line'
+                    : 'flexo');
+            final payloadData = <String, dynamic>{
+              'table_name': tableName,
+              'event_type': 'INSERT',
+              'department': dept,
+              'client_name': clientName.toString(),
+              'product_name': productName,
+              'sync_id': stableKey,
+            };
+
+            UIUtils.showTopOverlay(
+              title: title,
+              message: body,
+              onTap: () =>
+                  NotificationNavigationService.handleNavigation(payloadData),
+            );
+
+            UIUtils.showDesktopNotification(
+              title: title,
+              body: body,
+              payloadData: payloadData,
+            );
+          }
         }
       }
     } catch (e) {
@@ -1322,6 +1426,35 @@ mixin ProductionSync on SyncServiceBase {
         } else {
           debugPrint(
               '⚠️ [live_sessions] لم يُعثر على الجلسة محلياً: $stableKey (ربما حُذف مسبقاً)');
+        }
+
+        // ─── حماية من إشعار "إلغاء أوردر" الكاذب عند إنهاء الأوردر ──────────
+        // عند إنهاء الأوردر يتم إدراج تقرير إنتاج وحذف الجلسة في نفس اللحظة؛
+        // نتحقق أولاً من وصول تقرير خلال آخر 10 ثوانٍ، وإن لم يصل ننتظر ثانيتين
+        // تحسباً لوصول حدث DELETE قبل حدث INSERT لقناة التقارير.
+        if (_hasRecentProductionReport(
+          machineName: machineName,
+          clientName: clientName,
+          productName: productName,
+          window: const Duration(seconds: 10),
+        )) {
+          debugPrint(
+              '⏭️ [live_sessions] تجاهل إشعار إلغاء الأوردر — وصل تقرير إنتاج لنفس الجلسة مؤخراً ($machineName | $clientName)');
+          return;
+        }
+
+        await Future.delayed(const Duration(seconds: 2));
+        if (_isDisposed) return;
+
+        if (_hasRecentProductionReport(
+          machineName: machineName,
+          clientName: clientName,
+          productName: productName,
+          window: const Duration(seconds: 12),
+        )) {
+          debugPrint(
+              '⏭️ [live_sessions] تجاهل إشعار إلغاء الأوردر بعد الانتظار — وصل تقرير إنتاج لنفس الجلسة ($machineName | $clientName)');
+          return;
         }
 
         // ─── إشعار Windows Toast عند إلغاء تشغيل الأوردر ──────────

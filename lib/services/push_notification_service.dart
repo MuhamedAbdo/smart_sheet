@@ -53,11 +53,39 @@ Future<void> _showLocalFromRemote(RemoteMessage message) async {
   }
 }
 
+String _extractNotificationText(String? primary, Object? secondary) {
+  final primaryText = primary?.trim() ?? '';
+  if (primaryText.isNotEmpty && primaryText.toLowerCase() != 'null') {
+    return primaryText;
+  }
+  final secondaryText = secondary?.toString().trim() ?? '';
+  if (secondaryText.isNotEmpty && secondaryText.toLowerCase() != 'null') {
+    return secondaryText;
+  }
+  return '';
+}
+
 /// عرض الإشعار الفعلي عبر FlutterLocalNotificationsPlugin مع تمرير data كـ JSON payload
 Future<void> _displayLocalNotification(
   FlutterLocalNotificationsPlugin plugin,
   RemoteMessage message,
 ) async {
+  final title = _extractNotificationText(
+    message.notification?.title,
+    message.data['title'],
+  );
+  final body = _extractNotificationText(
+    message.notification?.body,
+    message.data['body'],
+  );
+
+  // منع عرض أي إشعار فارغ أو يحتوي على النص الافتراضي بدون محتوى فعلي
+  if (title.isEmpty || body.isEmpty || title == 'إشعار جديد') {
+    debugPrint(
+        '⏭️ [FCM] تم تجاهل إشعار فارغ أو بدون محتوى فعلي (title="$title", body="$body")');
+    return;
+  }
+
   const details = NotificationDetails(
     android: AndroidNotificationDetails(
       'factory_push_channel',
@@ -70,11 +98,6 @@ Future<void> _displayLocalNotification(
     ),
   );
 
-  final title = message.notification?.title ??
-      message.data['title']?.toString() ??
-      'إشعار جديد';
-  final body =
-      message.notification?.body ?? message.data['body']?.toString() ?? '';
   final payloadJson =
       message.data.isNotEmpty ? jsonEncode(message.data) : null;
 

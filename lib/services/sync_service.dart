@@ -235,7 +235,8 @@ class SyncService extends SyncServiceBase
   //
   // الفكرة: عند الإقلاع، نقرأ last_synced_at من Hive ثم نجلب فقط السجلات
   // التي تم إنشاؤها بعد هذا التوقيت من Supabase (بدلاً من جلب الكل).
-  // السجلات الجديدة تُحقن في Hive مباشرةً وتُطلق إشعارات محلية للمستخدم.
+  // السجلات الجديدة تُحقن في Hive بصمت دون إطلاق إشعارات محلية
+  // (لأن FCM و Realtime يتوليان الإشعارات الفورية بدون إغراق أو تكرار).
   //
   Future<void> _performDeltaSync(String factoryId) async {
     try {
@@ -243,9 +244,11 @@ class SyncService extends SyncServiceBase
           Hive.isBoxOpen('settings') ? Hive.box('settings') : null;
       if (settingsBox == null) return;
 
-      final String? lastSyncedAtRaw = settingsBox.get('last_synced_at');
-      if (lastSyncedAtRaw == null) {
-        debugPrint('🔄 [DeltaSync] أول تشغيل — لا يوجد last_synced_at، تخطي.');
+      final String? lastSyncedAtRaw =
+          settingsBox.get('last_synced_at')?.toString();
+      if (lastSyncedAtRaw == null || lastSyncedAtRaw.trim().isEmpty) {
+        debugPrint(
+            '🔄 [DeltaSync] أول تشغيل أو last_synced_at فارغ — تخطي بدون إشعارات.');
         return;
       }
 
@@ -265,8 +268,6 @@ class SyncService extends SyncServiceBase
       debugPrint(
           '🔄 [DeltaSync] جلب السجلات الجديدة منذ: $queryFrom (raw=$lastSyncedAtRaw)');
       int totalNew = 0;
-      // قائمة السجلات الجديدة التي ستُعرض في overlay واحد
-      final List<Map<String, dynamic>> missedItems = [];
 
       // ─── جلب العملاء الجدد ────────────────────────────────────────
       try {
@@ -320,17 +321,6 @@ class SyncService extends SyncServiceBase
             };
             await box.add(localRecord);
             totalNew++;
-
-            // جمع الإشعارات للعرض لاحقاً بعد جاهزية الـ UI
-            final clientName = localRecord['clientName'] as String;
-            final productName = localRecord['productName'] as String;
-            if (clientName.isNotEmpty && productName.isNotEmpty) {
-              missedItems.add({
-                'isClientRecord': localRecord['isClientRecord'] == true,
-                'clientName': clientName,
-                'productName': productName,
-              });
-            }
           }
         }
       } catch (e) {
@@ -349,7 +339,6 @@ class SyncService extends SyncServiceBase
 
         if (newWorkers.isNotEmpty) {
           debugPrint('📬 [DeltaSync] ${newWorkers.length} عامل جديد.');
-          // لا نُرسل إشعاراً للعمال الجدد — المدير يعرف بهم بالفعل
           totalNew += newWorkers.length;
         }
       } catch (e) {
@@ -358,57 +347,7 @@ class SyncService extends SyncServiceBase
 
       if (totalNew > 0) {
         debugPrint(
-            '✅ [DeltaSync] تم استرجاع $totalNew سجل جديد وإرسال الإشعارات.');
-
-        // ─── عرض الإشعارات بعد جاهزية الـ UI ──────────────────────
-        if (missedItems.isNotEmpty) {
-          final count = missedItems.length;
-
-          if (count == 1) {
-            // إشعار مفرد بتفاصيل كاملة
-            final item = missedItems.first;
-            final isClientRecord = item['isClientRecord'] == true;
-            final clientName = item['clientName'] as String;
-            final productName = item['productName'] as String;
-            final title = isClientRecord
-                ? '🆕 عميل جديد أثناء الغياب'
-                : '📦 صنف جديد أثناء الغياب';
-            final body = isClientRecord
-                ? 'تم تسجيل العميل: $clientName'
-                : '$clientName — $productName';
-            final payloadData = <String, dynamic>{
-              'table_name': 'customers',
-              'event_type': 'INSERT',
-              'client_name': clientName,
-              'product_name': productName,
-              'is_client_record': isClientRecord.toString(),
-            };
-
-            await showLocalNotification(
-              title,
-              body,
-              clientName,
-              payloadData: payloadData,
-            );
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              UIUtils.showTopOverlay(
-                title: title,
-                message: body,
-                onTap: () =>
-                    NotificationNavigationService.handleNavigation(payloadData),
-              );
-            });
-          } else {
-            // إشعار ملخص لتفادي الإغراق
-            final title = '📋 $count عناصر جديدة أثناء الغياب';
-            final body = 'تم إضافة $count عملاء/أصناف — اضغط للتحقق';
-
-            await showLocalNotification(title, body, '');
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              UIUtils.showTopOverlay(title: title, message: body, onTap: () {});
-            });
-          }
-        }
+            '✅ [DeltaSync] تم استرجاع وحفظ $totalNew سجل جديد بصمت (بدون إشعارات محلية).');
       } else {
         debugPrint('✅ [DeltaSync] لا توجد سجلات جديدة منذ آخر مزامنة.');
       }
@@ -649,6 +588,18 @@ class SyncService extends SyncServiceBase
     Map<String, dynamic>? payloadData,
   }) async {
     if (kIsWeb) return;
+    final cleanTitle = title.trim();
+    final cleanBody = body.trim();
+    if (cleanTitle.isEmpty ||
+        cleanTitle.toLowerCase() == 'null' ||
+        cleanBody.isEmpty ||
+        cleanBody.toLowerCase() == 'null' ||
+        cleanTitle == 'إشعار جديد') {
+      debugPrint(
+          '⏭️ [showLocalNotification] تم تجاهل إشعار فارغ أو بدون محتوى فعلي: title="$cleanTitle", body="$cleanBody"');
+      return;
+    }
+
     final effectivePayload = payloadData ??
         (clientName.isNotEmpty
             ? <String, dynamic>{
@@ -678,8 +629,8 @@ class SyncService extends SyncServiceBase
 
         await flutterLocalNotificationsPlugin.show(
           DateTime.now().millisecond,
-          title,
-          body,
+          cleanTitle,
+          cleanBody,
           platformChannelSpecifics,
           payload: jsonEncode(effectivePayload),
         );
@@ -691,8 +642,8 @@ class SyncService extends SyncServiceBase
     // يظهر في مركز الإشعارات حتى لو كان التطبيق مصغراً في System Tray
     if (Platform.isWindows) {
       UIUtils.showDesktopNotification(
-        title: title,
-        body: body,
+        title: cleanTitle,
+        body: cleanBody,
         payloadData: effectivePayload.isNotEmpty ? effectivePayload : null,
       );
     }

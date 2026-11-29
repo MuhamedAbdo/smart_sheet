@@ -263,6 +263,18 @@ class UIUtils {
     Color backgroundColor = Colors.green,
     IconData icon = Icons.notifications_active,
   }) {
+    final cleanTitle = title.trim();
+    final cleanMessage = message.trim();
+    if (cleanTitle.isEmpty ||
+        cleanTitle.toLowerCase() == 'null' ||
+        cleanMessage.isEmpty ||
+        cleanMessage.toLowerCase() == 'null' ||
+        cleanTitle == 'إشعار جديد') {
+      debugPrint(
+          '⏭️ [showTopOverlay] تم تجاهل إشعار فارغ أو بدون محتوى فعلي: title="$cleanTitle", message="$cleanMessage"');
+      return;
+    }
+
     final messenger = scaffoldMessengerKey.currentState;
     final context = scaffoldMessengerKey.currentContext;
     if (messenger == null || context == null) return;
@@ -288,7 +300,7 @@ class UIUtils {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      title,
+                      cleanTitle,
                       style: const TextStyle(
                         fontFamily: 'Cairo',
                         fontWeight: FontWeight.bold,
@@ -297,7 +309,7 @@ class UIUtils {
                       ),
                     ),
                     Text(
-                      message,
+                      cleanMessage,
                       style: const TextStyle(
                         fontFamily: 'Cairo',
                         color: Colors.white,
@@ -342,6 +354,18 @@ class UIUtils {
     Map<String, dynamic>? payloadData,
   }) async {
     if (kIsWeb || !Platform.isWindows) return;
+    final cleanTitle = title.trim();
+    final cleanBody = body.trim();
+    if (cleanTitle.isEmpty ||
+        cleanTitle.toLowerCase() == 'null' ||
+        cleanBody.isEmpty ||
+        cleanBody.toLowerCase() == 'null' ||
+        cleanTitle == 'إشعار جديد') {
+      debugPrint(
+          '⏭️ [showDesktopNotification] تم تجاهل إشعار فارغ أو بدون محتوى فعلي: title="$cleanTitle", body="$cleanBody"');
+      return;
+    }
+
     try {
       if (!_isLocalNotifierSetup) {
         if (_isSetupInProgress) {
@@ -373,8 +397,8 @@ class UIUtils {
       }
 
       final notification = LocalNotification(
-        title: title,
-        body: body,
+        title: cleanTitle,
+        body: cleanBody,
       );
       notification.onClick = () async {
         try {
@@ -392,7 +416,8 @@ class UIUtils {
       };
       await notification.show();
       _isLocalNotifierSetup = true;
-      debugPrint('🔔 [Windows Native Notification] Displayed: $title | $body');
+      debugPrint(
+          '🔔 [Windows Native Notification] Displayed: $cleanTitle | $cleanBody');
     } catch (e) {
       debugPrint(
           '⚠️ [Windows Native Notification] Error showing notification: $e');
