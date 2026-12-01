@@ -10,6 +10,7 @@ import '../../models/worker_model.dart';
 import '../../widgets/worker_action_card.dart';
 import '../../widgets/active_absence_card.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/services/phone_contacts_service.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/services/sync_service.dart';
@@ -498,6 +499,8 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
                 _handleCall();
               } else if (value == 'whatsapp') {
                 _handleWhatsApp();
+              } else if (value == 'save_contact') {
+                _handleSaveToContacts();
               } else if (value == 'copy') {
                 _copyPhoneToClipboard();
               }
@@ -523,6 +526,21 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
                   ],
                 ),
               ),
+              if (!kIsWeb &&
+                  Platform.isAndroid &&
+                  (_worker.phone.trim().isNotEmpty ||
+                      (_worker.secondaryPhone?.trim().isNotEmpty ?? false)))
+                const PopupMenuItem(
+                  value: 'save_contact',
+                  child: Row(
+                    children: [
+                      Icon(Icons.person_add_alt_1,
+                          color: Colors.teal, size: 20),
+                      SizedBox(width: 10),
+                      Text('حفظ في سجل الهاتف'),
+                    ],
+                  ),
+                ),
               if (isWindows)
                 const PopupMenuItem(
                   value: 'copy',
@@ -1716,6 +1734,21 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
     final p1 = _worker.phone.trim();
     final target = (wp != null && wp.isNotEmpty) ? wp : p1;
     _launchWhatsApp(target);
+  }
+
+  Future<void> _handleSaveToContacts() async {
+    final p1 = _worker.phone.trim();
+    final p2 = _worker.secondaryPhone?.trim() ?? '';
+    final primary = p1.isNotEmpty ? p1 : p2;
+    final secondary = p1.isNotEmpty ? p2 : '';
+
+    await PhoneContactsService.showAddToContactsSheet(
+      context,
+      name: _worker.name,
+      phone: primary,
+      secondaryPhone: secondary,
+      email: _worker.email,
+    );
   }
 
   Future<void> _launchURL(String url) async {

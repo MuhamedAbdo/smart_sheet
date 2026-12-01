@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 import 'package:flutter_native_contact_picker/flutter_native_contact_picker.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/services/phone_contacts_service.dart';
 import 'package:smart_sheet/services/safe_secure_storage.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:provider/provider.dart';
@@ -859,6 +860,78 @@ class _WorkerFormState extends State<WorkerForm> {
     }
   }
 
+  Future<void> _addPhoneToContacts({required bool isPrimary}) async {
+    final primary = phoneController.text.trim();
+    final secondary = secondaryPhoneController.text.trim();
+    final selectedPhone = isPrimary ? primary : secondary;
+    final otherPhone = isPrimary ? secondary : primary;
+
+    await PhoneContactsService.showAddToContactsSheet(
+      context,
+      name: nameController.text.trim(),
+      phone: selectedPhone,
+      secondaryPhone: otherPhone,
+      email: emailController.text.trim(),
+    );
+  }
+
+  Widget _buildPhoneField({
+    required TextEditingController controller,
+    required String labelText,
+    required VoidCallback onPickContact,
+    required bool isPrimary,
+  }) {
+    return TextField(
+      controller: controller,
+      keyboardType: TextInputType.phone,
+      decoration: InputDecoration(
+        labelText: labelText,
+        suffixIcon: ValueListenableBuilder<TextEditingValue>(
+          valueListenable: controller,
+          builder: (context, value, _) {
+            final hasPhone = value.text.trim().isNotEmpty;
+            return Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (hasPhone)
+                  IconButton(
+                    icon: const Icon(
+                      Icons.person_add_alt_1,
+                      color: Colors.green,
+                      size: 22,
+                    ),
+                    onPressed: () => _addPhoneToContacts(isPrimary: isPrimary),
+                    tooltip: "إضافة إلى سجل الهاتف",
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 36,
+                      minHeight: 36,
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                IconButton(
+                  icon: const Icon(
+                    Icons.contact_phone,
+                    color: Colors.blue,
+                    size: 22,
+                  ),
+                  onPressed: onPickContact,
+                  tooltip: "اختيار من جهات الاتصال",
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(
+                    minWidth: 36,
+                    minHeight: 36,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     nameController.dispose();
@@ -1038,31 +1111,19 @@ class _WorkerFormState extends State<WorkerForm> {
                     controller: nameController,
                     decoration: const InputDecoration(labelText: "👤 الاسم")),
                 const SizedBox(height: 10),
-                TextField(
-                    controller: phoneController,
-                    decoration: InputDecoration(
-                      labelText: "📞 الهاتف",
-                      suffixIcon: IconButton(
-                        icon:
-                            const Icon(Icons.contact_phone, color: Colors.blue),
-                        onPressed: _pickContact,
-                        tooltip: "اختيار من جهات الاتصال",
-                      ),
-                    ),
-                    keyboardType: TextInputType.phone),
+                _buildPhoneField(
+                  controller: phoneController,
+                  labelText: "📞 الهاتف",
+                  onPickContact: _pickContact,
+                  isPrimary: true,
+                ),
                 const SizedBox(height: 10),
-                TextField(
-                    controller: secondaryPhoneController,
-                    decoration: InputDecoration(
-                      labelText: "📞 الهاتف الإضافي (اختياري)",
-                      suffixIcon: IconButton(
-                        icon:
-                            const Icon(Icons.contact_phone, color: Colors.blue),
-                        onPressed: _pickSecondaryContact,
-                        tooltip: "اختيار من جهات الاتصال",
-                      ),
-                    ),
-                    keyboardType: TextInputType.phone),
+                _buildPhoneField(
+                  controller: secondaryPhoneController,
+                  labelText: "📞 الهاتف الإضافي (اختياري)",
+                  onPickContact: _pickSecondaryContact,
+                  isPrimary: false,
+                ),
                 const SizedBox(height: 10),
                 const Align(
                   alignment: Alignment.centerRight,
