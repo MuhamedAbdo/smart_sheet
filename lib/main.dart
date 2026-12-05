@@ -111,7 +111,6 @@ Future<void> initializeHeavyData() async {
 
     // ✅ التنظيف الفوري: طبقة التوافق (Migration/Normalization Layer)
     await DataNormalizationHelper.normalizeUntypedBoxes();
-    await DataNormalizationHelper.migrateProductStateToPrinted();
 
     // تهيئة القيم الافتراضية لجدول أيام الوردية إذا كان فارغاً
     _initDefaultSchedule();
@@ -151,6 +150,14 @@ Future<void> main(List<String> args) async {
       //   التي يجب أن تكون متاحة قبل أي عملية أخرى (Gatekeeper, DeviceManager, etc.)
       await _openBoxWithLockRecovery(SafeSecureStorage.pairingVaultBoxName);
       await _openBoxWithLockRecovery('settings');
+      try {
+        await _openBoxWithLockRecovery('image_sync');
+      } catch (e) {
+        // Preserve the box and all existing data; do not clear or recreate it.
+        debugPrint(
+          '⚠️ image_sync box initialization failed; local image registration will remain unavailable: $e',
+        );
+      }
 
       // ✅ استرجاع مفتاح البوابة إذا تم حفظه مؤقتاً قبل Soft Restart (Cloud Restore)
       final prefs = await SharedPreferences.getInstance();
@@ -268,7 +275,8 @@ Future<void> main(List<String> args) async {
           await windowManager.setPreventClose(true);
           if (isAutoStart) {
             await windowManager.hide();
-            debugPrint("🔇 [Main] App launched in background (System Tray only)");
+            debugPrint(
+                "🔇 [Main] App launched in background (System Tray only)");
           } else {
             await windowManager.show();
             await windowManager.focus();
@@ -512,8 +520,8 @@ Future<Box<E>> _openBoxWithLockRecovery<E>(String boxName) async {
 
   // المحاولة 2: إعادة المحاولة بعد تنظيف العمليات المعلقة
   try {
-    final box = await Hive.openBox<E>(boxName)
-        .timeout(const Duration(seconds: 2));
+    final box =
+        await Hive.openBox<E>(boxName).timeout(const Duration(seconds: 2));
     debugPrint('✅ $boxName box: تم فك الحجز وفُتح بنجاح (المحاولة 2)');
     return box;
   } catch (e2) {

@@ -403,8 +403,8 @@ class SavedSizeCard extends StatelessWidget {
                         ),
                         errorWidget: (context, url, error) => Tooltip(
                           message: 'تعذّر التحميل:\n$url\n\n$error',
-                          child: const Icon(Icons.broken_image,
-                              size: 20, color: Colors.red),
+                          child: const Icon(Icons.image_not_supported_outlined,
+                              size: 20, color: Colors.grey),
                         ),
                       ),
                     ),
@@ -492,20 +492,24 @@ class SavedSizeCard extends StatelessWidget {
                                   ),
                                   errorWidget: (context, url, error) => Tooltip(
                                     message: 'تعذّر التحميل:\n$url\n\n$error',
-                                    child: const Icon(Icons.broken_image,
-                                        size: 20, color: Colors.red),
+                                    child: const Icon(
+                                        Icons.image_not_supported_outlined,
+                                        size: 20,
+                                        color: Colors.grey),
                                   ),
                                 )
                               : Image.file(
-                                  File(path.contains('/') ||
-                                          path.contains('\\')
+                                  File(path.contains('/') || path.contains('\\')
                                       ? path
                                       : '$baseDirPath/$path'),
                                   cacheWidth: 100,
                                   cacheHeight: 100,
                                   fit: BoxFit.cover,
                                   errorBuilder: (context, error, stackTrace) =>
-                                      const Icon(Icons.broken_image, size: 20),
+                                      const Icon(
+                                          Icons.image_not_supported_outlined,
+                                          size: 20,
+                                          color: Colors.grey),
                                 ),
                         ),
                         Positioned(

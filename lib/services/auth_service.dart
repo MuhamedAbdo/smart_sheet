@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:io' show Platform;
+import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart' as g_sign_in;
 import 'package:hive/hive.dart';
+import 'package:win32_registry/win32_registry.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/user_state.dart';
@@ -19,6 +21,7 @@ class AuthService extends ChangeNotifier {
   final SupabaseClient _supabaseClient = Supabase.instance.client;
   UserState _state = UserState.unauthenticated();
   final GlobalKey<NavigatorState> navigatorKey = appNavigatorKey;
+  StreamSubscription<Uri>? _windowsDeepLinkSubscription;
 
   UserState get state => _state;
   bool get isAuthenticated {
@@ -44,9 +47,74 @@ class AuthService extends ChangeNotifier {
       _onAuthStateChange(data.event, data.session);
     });
 
+    if (!kIsWeb && Platform.isWindows) {
+      _initWindowsOAuthDeepLink();
+    }
+
     // تحقق من الجلسة الأولية عند التشغيل
     _checkInitialSession();
     _loadFactoryId();
+  }
+
+  Future<void> _initWindowsOAuthDeepLink() async {
+    try {
+      await _ensureWindowsOAuthProtocolRegistration();
+
+      final appLinks = AppLinks();
+      final initialLink = await appLinks.getInitialLink();
+      if (initialLink != null) {
+        await _handleWindowsOAuthCallback(initialLink);
+      }
+
+      await _windowsDeepLinkSubscription?.cancel();
+      _windowsDeepLinkSubscription = appLinks.uriLinkStream.listen((uri) {
+        unawaited(_handleWindowsOAuthCallback(uri));
+      });
+    } catch (e) {
+      debugPrint('⚠️ تعذر تهيئة Windows OAuth deep link: $e');
+    }
+  }
+
+  Future<void> _ensureWindowsOAuthProtocolRegistration() async {
+    final exePath = Platform.resolvedExecutable;
+    final command = '"$exePath" "%1"';
+
+    final software = Registry.currentUser.createKey('Software');
+    final classes = software.createKey('Classes');
+    final protocol = classes.createKey('smartsheet');
+    final shell = protocol.createKey('shell');
+    final open = shell.createKey('open');
+    final commandKey = open.createKey('command');
+
+    try {
+      protocol.createValue(
+          const RegistryValue.string('', 'URL:SmartSheet Protocol'));
+      protocol.createValue(const RegistryValue.string('URL Protocol', ''));
+      commandKey.createValue(RegistryValue.string('', command));
+    } finally {
+      commandKey.close();
+      open.close();
+      shell.close();
+      protocol.close();
+      classes.close();
+      software.close();
+    }
+  }
+
+  Future<void> _handleWindowsOAuthCallback(Uri uri) async {
+    if (uri.scheme != 'smartsheet' || uri.host != 'login-callback') return;
+
+    try {
+      await _supabaseClient.auth.getSessionFromUrl(uri);
+      _state = _state.copyWith(isLoading: false, errorMessage: null);
+      notifyListeners();
+    } catch (e) {
+      _state = _state.copyWith(
+        isLoading: false,
+        errorMessage: 'فشل إكمال تسجيل الدخول عبر Google: $e',
+      );
+      notifyListeners();
+    }
   }
 
   Future<void> _loadFactoryId() async {
@@ -119,16 +187,16 @@ class AuthService extends ChangeNotifier {
         _fetchAndStoreUserData(user.id);
       } else {
         debugPrint(
-            '🚨 AuthService: Both session and user are NULL! The session was revoked or expired. Forcing logout to protect data.');
+            '🚨 AuthService: Both session and user are NULL! Stale login state only.');
         if (Hive.isBoxOpen('settings')) {
           Hive.box('settings').put('is_user_logged_in', false);
         }
-
-        // مسح البيانات الإجباري
-        KillSwitchService.instance.forceLogout(
-          clearProfileFactoryId: false,
-          reason: 'انتهت الجلسة أو تم إلغاؤها. يرجى تسجيل الدخول مجدداً.',
-        );
+        unawaited(() async {
+          try {
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool('is_user_logged_in', false);
+          } catch (_) {}
+        }());
 
         _state = UserState.unauthenticated().copyWith(
           errorMessage: 'انتهت الجلسة أو تم إلغاؤها. يرجى تسجيل الدخول مجدداً.',
@@ -654,11 +722,13 @@ class AuthService extends ChangeNotifier {
 
   Future<void> _signInWithGoogleWindows() async {
     // فتح متصفح الويندوز الافتراضي للتسجيل
-    await _supabaseClient.auth.signInWithOAuth(
-      OAuthProvider.google,
-      redirectTo: 'smartsheet://login-callback/',
-      authScreenLaunchMode: LaunchMode.externalApplication,
-    );
+    await _supabaseClient.auth
+        .signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: 'smartsheet://login-callback/',
+          authScreenLaunchMode: LaunchMode.externalApplication,
+        )
+        .timeout(const Duration(seconds: 30));
   }
 
   /// تحديث البيانات من السيرفر (مسح التخزين المؤقت)
@@ -882,6 +952,12 @@ class AuthService extends ChangeNotifier {
           .copyWith(errorMessage: 'فشل تسجيل الخروج: $e');
       notifyListeners();
     }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_windowsDeepLinkSubscription?.cancel());
+    super.dispose();
   }
 
   /// 🔓 فك ارتباط الجهاز بالمصنع الحالي (مسح factory_id محلياً ومن السيرفر)

@@ -21,7 +21,6 @@ import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/utils/auth_helper.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
-import 'package:smart_sheet/utils/data_normalization_helper.dart';
 import 'package:uuid/uuid.dart';
 import 'package:smart_sheet/models/die_cutting_production_report.dart';
 
@@ -126,8 +125,6 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
       });
     }
 
-    // ✅ تشغيل الهجرة الهجومية وتحديث واجهة العرض فوراً لتعكس "مطبوع" دون إعادة تشغيل
-    await DataNormalizationHelper.migrateProductStateToPrinted();
     if (mounted) {
       _refreshLocalData();
     }

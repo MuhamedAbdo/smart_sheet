@@ -155,7 +155,12 @@ class DesktopImagePicker extends StatelessWidget {
 
   Widget _buildImage(dynamic image) {
     if (image is File) {
-      return Image.file(image, fit: BoxFit.cover);
+      return Image.file(
+        image,
+        fit: BoxFit.cover,
+        errorBuilder: (context, error, stackTrace) =>
+            const Center(child: Icon(Icons.image_not_supported_outlined)),
+      );
     } else if (image is String && image.startsWith('http')) {
       return CachedNetworkImage(
         imageUrl: image,
@@ -169,18 +174,22 @@ class DesktopImagePicker extends StatelessWidget {
         ),
         errorWidget: (context, url, error) => Tooltip(
           message: 'تعذّر التحميل:\n$url\n$error',
-          child:
-              const Center(child: Icon(Icons.broken_image, color: Colors.red)),
+          child: const Center(child: Icon(Icons.image_not_supported_outlined)),
         ),
       );
     } else if (image is String) {
       final file = File(image);
       if (file.existsSync()) {
-        return Image.file(file, fit: BoxFit.cover);
+        return Image.file(
+          file,
+          fit: BoxFit.cover,
+          errorBuilder: (context, error, stackTrace) =>
+              const Center(child: Icon(Icons.image_not_supported_outlined)),
+        );
       }
-      return const Center(child: Icon(Icons.broken_image));
+      return const Center(child: Icon(Icons.image_not_supported_outlined));
     } else {
-      return const Center(child: Icon(Icons.broken_image));
+      return const Center(child: Icon(Icons.image_not_supported_outlined));
     }
   }
 }

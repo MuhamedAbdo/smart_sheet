@@ -103,7 +103,8 @@ mixin CustomerSync on SyncServiceBase {
             final item = box.getAt(i);
             if (item is Map && item['sync_id'] == syncId) {
               existingKey = box.keyAt(i);
-              _mergeLocalCustomerFields(hiveRecord, item, hasSheetDetails);
+              _mergeLocalCustomerFields(
+                  hiveRecord, item, hasSheetDetails, factoryId);
               break;
             }
           }
@@ -709,7 +710,8 @@ mixin CustomerSync on SyncServiceBase {
             final item = box.getAt(i);
             if (item is Map && item['sync_id'] == syncId) {
               existingKey = box.keyAt(i);
-              _mergeLocalCustomerFields(hiveRecord, item, hasSheetDetails);
+              _mergeLocalCustomerFields(
+                  hiveRecord, item, hasSheetDetails, myFactoryId);
               break;
             }
           }
@@ -813,7 +815,58 @@ mixin CustomerSync on SyncServiceBase {
     Map<String, dynamic> newRecord,
     Map<dynamic, dynamic> existingRecord,
     bool hasSheetDetails,
+    String expectedFactoryId,
   ) {
+    String? recordSyncId(Map<dynamic, dynamic> record) {
+      for (final key in ['sync_id', 'id']) {
+        final value = record[key]?.toString().trim();
+        if (value != null && value.isNotEmpty) return value;
+      }
+      return null;
+    }
+
+    String? recordFactoryId(Map<dynamic, dynamic> record) {
+      for (final key in ['factory_id', 'factoryId']) {
+        final value = record[key]?.toString().trim();
+        if (value != null && value.isNotEmpty) return value;
+      }
+      return null;
+    }
+
+    final factoryId = expectedFactoryId.trim();
+    final incomingSyncId = recordSyncId(newRecord);
+    final existingSyncId = recordSyncId(existingRecord);
+    if (factoryId.isEmpty ||
+        incomingSyncId == null ||
+        incomingSyncId != existingSyncId ||
+        (recordFactoryId(newRecord) ?? factoryId) != factoryId ||
+        (recordFactoryId(existingRecord) ?? factoryId) != factoryId) {
+      return;
+    }
+
+    final mergedImageReferences = <String>[];
+    void addReferences(dynamic value, {bool serverReferences = false}) {
+      if (value is! List) return;
+      for (final item in value) {
+        if (item is! String || item.trim().isEmpty) continue;
+        if (serverReferences &&
+            !item.startsWith('http://') &&
+            !item.startsWith('https://')) {
+          continue;
+        }
+        if (!mergedImageReferences.contains(item)) {
+          mergedImageReferences.add(item);
+        }
+      }
+    }
+
+    addReferences(existingRecord['imagePaths']);
+    addReferences(existingRecord['image_paths']);
+    addReferences(newRecord['imagePaths'], serverReferences: true);
+    addReferences(newRecord['image_paths'], serverReferences: true);
+    newRecord['imagePaths'] = mergedImageReferences;
+    newRecord['image_paths'] = mergedImageReferences;
+
     // ✅ حماية حالة المنتج المحلية: إذا كان السجل المحلي "مطبوع" والسحابي قديم "سادة" أو فارغ، احتفظ بـ "مطبوع"
     if ((existingRecord['product_state'] == 'مطبوع' ||
             existingRecord['productState'] == 'مطبوع') &&

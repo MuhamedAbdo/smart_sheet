@@ -82,7 +82,7 @@ class FinishedProductImageViewer extends StatelessWidget {
       width: 80,
       height: 80,
       color: Colors.grey[300],
-      child: const Icon(Icons.broken_image, color: Colors.red),
+      child: const Icon(Icons.image_not_supported_outlined, color: Colors.grey),
     );
   }
 

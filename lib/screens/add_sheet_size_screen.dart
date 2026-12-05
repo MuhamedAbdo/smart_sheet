@@ -23,11 +23,14 @@ import 'package:smart_sheet/widgets/sheet_size_form.dart';
 // ignore: unused_import
 import 'package:smart_sheet/widgets/sheet_size_production_table.dart';
 import 'package:smart_sheet/services/sync_service.dart';
-import 'package:smart_sheet/services/cloudinary_service.dart';
+import 'package:smart_sheet/utils/image_utils.dart';
+import 'package:smart_sheet/models/image_sync_metadata.dart';
+import 'package:smart_sheet/services/image_sync_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
+import 'package:path/path.dart' as p;
 
 class AddSheetSizeScreen extends StatefulWidget {
   final Map? existingData;
@@ -69,8 +72,8 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   String _productState = "مطبوع";
 
   bool _isProcessing = false;
-  bool _isUploading = false; // حالة رفع الصور إلى Cloud
   List<dynamic> _capturedImages = []; // يدعم File محلي و String لرابط Supabase
+  final Set<String> _existingCapturedPaths = {};
 
   bool isSheet = false;
   bool isOverFlap = false;
@@ -218,67 +221,75 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         }
       }
 
-      // ③ رفع الصور الجديدة (File محلي) إلى Cloudinary والحصول على Secure URLs
-      //    مع عزل المجلدات بناءً على factory_id
-      List<String> finalImageUrls = [];
-      if (!kIsWeb && _capturedImages.isNotEmpty) {
-        if (mounted) setState(() => _isUploading = true);
+      // حفظ الصور الجديدة في مجلد دائم داخل التطبيق فقط.
+      // لا تُرفع إلى Cloudinary ولا تُرسل مسارات الجهاز إلى Supabase في هذه المرحلة.
+      final existingSources = <dynamic>[
+        widget.existingData?['imagePaths'],
+        widget.existingData?['image_paths'],
+      ];
+      if (widget.existingDataKey != null) {
         try {
-          final currentFactoryId =
-              await SupabaseManager.getFactoryId() ?? 'default';
+          final currentRecord = _savedSheetSizesBox.get(widget.existingDataKey);
+          if (currentRecord is Map) {
+            existingSources.addAll([
+              currentRecord['imagePaths'],
+              currentRecord['image_paths'],
+            ]);
+          }
+        } catch (e) {
+          debugPrint(
+              '⚠️ تعذر قراءة مراجع الصور القديمة من Hive؛ سيتم حفظ بقية البيانات: $e');
+        }
+      }
 
-          final uploadTasks = _capturedImages.map((item) async {
-            // إذا كان الرابط موجوداً بالفعل على Cloudinary
-            if (item is String && item.contains('res.cloudinary.com')) {
-              return item;
+      final List<String> finalImageUrls = [];
+      final List<String> newlyCopiedImagePaths = [];
+      for (final source in existingSources) {
+        if (source is List) {
+          for (final item in source) {
+            final path = item.toString();
+            if (path.isNotEmpty && !finalImageUrls.contains(path)) {
+              finalImageUrls.add(path);
             }
+          }
+        }
+      }
 
-            File? file;
-            if (item is File) {
-              file = item;
-            } else if (item is String && !item.startsWith('http')) {
-              file = File(item);
-              if (!await file.exists()) {
-                final appDir = await getApplicationDocumentsDirectory();
-                final fallback = File('${appDir.path}/images/${item.split('/').last.split('\\').last}');
-                if (await fallback.exists()) {
-                  file = fallback;
+      if (!kIsWeb) {
+        for (final item in _capturedImages) {
+          try {
+            if (item is String) {
+              if (item.startsWith('http')) {
+                if (!finalImageUrls.contains(item)) finalImageUrls.add(item);
+              } else if (item.isNotEmpty &&
+                  !finalImageUrls.contains(item) &&
+                  !_existingCapturedPaths.contains(item)) {
+                final file = File(item);
+                if (!await file.exists()) continue;
+                final permanentPath = await saveImagePermanently(file);
+                if (!finalImageUrls.contains(permanentPath)) {
+                  finalImageUrls.add(permanentPath);
+                }
+                if (!newlyCopiedImagePaths.contains(permanentPath)) {
+                  newlyCopiedImagePaths.add(permanentPath);
+                }
+              }
+            } else if (item is File) {
+              if (!_existingCapturedPaths.contains(item.path)) {
+                if (!await item.exists()) continue;
+                final permanentPath = await saveImagePermanently(item);
+                if (!finalImageUrls.contains(permanentPath)) {
+                  finalImageUrls.add(permanentPath);
+                }
+                if (!newlyCopiedImagePaths.contains(permanentPath)) {
+                  newlyCopiedImagePaths.add(permanentPath);
                 }
               }
             }
-
-            if (file != null && await file.exists()) {
-              return await CloudinaryService.uploadImage(
-                file,
-                factoryId: currentFactoryId,
-                compress: true,
-              );
-            }
-
-            // إذا كان رابط http آخر، نحتفظ به
-            if (item is String && item.startsWith('http')) {
-              return item;
-            }
-
-            return null;
-          }).toList();
-
-          final results = await Future.wait(uploadTasks);
-          finalImageUrls = results.whereType<String>().toList();
-
-          debugPrint(
-              '✅ تم رفع ${finalImageUrls.length} صورة إلى Cloudinary (factory: $currentFactoryId)');
-          for (final url in finalImageUrls) {
-            debugPrint('  🔗 $url');
+          } catch (e) {
+            debugPrint(
+                '⚠️ فشل نسخ صورة مستقلة؛ سيستمر حفظ سجل العميل/الصنف: $e');
           }
-        } catch (e) {
-          debugPrint('⚠️ فشل رفع الصور إلى Cloudinary: $e');
-          finalImageUrls = _capturedImages
-              .where((item) => item is String && item.startsWith('http'))
-              .cast<String>()
-              .toList();
-        } finally {
-          if (mounted) setState(() => _isUploading = false);
         }
       }
 
@@ -417,9 +428,11 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       }
 
       // --- المنطق المطور للطلب (Hybrid Logic) ---
+      dynamic committedKey;
       if (duplicateKey != null) {
         // 1. حالة الإستبدال: نحدث السجل الذي كان مكرراً بالبيانات الجديدة
         await _savedSheetSizesBox.put(duplicateKey, newRecord);
+        committedKey = duplicateKey;
         // وحذف السجل الأصلي (القديم) إذا لزم الأمر لضمان نظافة البيانات
         if (shouldDeleteOriginal &&
             widget.existingDataKey != null &&
@@ -433,6 +446,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
           if (productCode == _originalClientCode) {
             // لم يتغير الكود: تحديث السجل الحالي مباشرة
             await _savedSheetSizesBox.put(widget.existingDataKey, newRecord);
+            committedKey = widget.existingDataKey;
           } else {
             // تغير الكود: نفحص هل الكود الجديد مكرر عند نفس العميل؟
             final foundKey = _getDuplicateKey(clientName, productCode);
@@ -442,7 +456,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
               return;
             }
             // كود فريد: نحفظ كـ صنف جديد (Template) ونبقي على القديم
-            await _savedSheetSizesBox.add(newRecord);
+            committedKey = await _savedSheetSizesBox.add(newRecord);
           }
         } else {
           // وضع الإضافة (Add Mode) - نفحص التكرار أولاً
@@ -451,7 +465,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
             _showReplaceDialog(foundKey);
             return;
           }
-          await _savedSheetSizesBox.add(newRecord);
+          committedKey = await _savedSheetSizesBox.add(newRecord);
         }
       }
 
@@ -478,6 +492,11 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
           }
         }
       }
+
+      await _registerNewlyCopiedImages(
+        committedKey: committedKey,
+        newlyCopiedImagePaths: newlyCopiedImagePaths,
+      );
 
       if (mounted) {
         // مزامنة سحابية عبر Queue (تعمل offline أيضاً)
@@ -528,8 +547,155 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
+  Future<void> _registerNewlyCopiedImages({
+    required dynamic committedKey,
+    required List<String> newlyCopiedImagePaths,
+  }) async {
+    if (newlyCopiedImagePaths.isEmpty) return;
+    if (committedKey == null) {
+      debugPrint(
+        '⚠️ [ImageSync] No committed Hive key; copied images were left unregistered',
+      );
+      return;
+    }
+
+    try {
+      final committedRecord = _savedSheetSizesBox.get(committedKey);
+      if (committedRecord is! Map) {
+        debugPrint(
+          '⚠️ [ImageSync] Committed record could not be reread; copied images were left unregistered',
+        );
+        return;
+      }
+
+      final recordSyncId = committedRecord['sync_id']?.toString().trim() ?? '';
+      if (recordSyncId.isEmpty) {
+        debugPrint(
+          '⚠️ [ImageSync] Committed record has no sync_id; copied images were left unregistered',
+        );
+        return;
+      }
+
+      int matchingRecordCount = 0;
+      for (final key in _savedSheetSizesBox.keys) {
+        final record = _savedSheetSizesBox.get(key);
+        if (record is Map &&
+            record['sync_id']?.toString().trim() == recordSyncId) {
+          matchingRecordCount++;
+        }
+      }
+      if (matchingRecordCount != 1) {
+        debugPrint(
+          '⚠️ [ImageSync] sync_id is not unique ($matchingRecordCount matches); copied images were left unregistered',
+        );
+        return;
+      }
+
+      final factoryId = (await SupabaseManager.getFactoryId())?.trim() ?? '';
+      if (factoryId.isEmpty) {
+        debugPrint(
+          '⚠️ [ImageSync] Local factory_id is missing; copied images were left unregistered',
+        );
+        return;
+      }
+
+      final committedFactoryId =
+          committedRecord['factoryId']?.toString().trim() ??
+              committedRecord['factory_id']?.toString().trim() ??
+              '';
+      if (committedFactoryId.isNotEmpty && committedFactoryId != factoryId) {
+        debugPrint(
+          '⚠️ [ImageSync] Local factory_id conflicts with the committed record; copied images were left unregistered',
+        );
+        return;
+      }
+
+      final appDir = await getApplicationDocumentsDirectory();
+      final appImagesDir = p.normalize(p.join(appDir.path, 'app_images'));
+      final appImagesPrefix = p
+          .normalize(p.absolute(appImagesDir))
+          .replaceAll('\\', '/')
+          .toLowerCase();
+      final service = ImageSyncService();
+
+      for (final permanentPath in newlyCopiedImagePaths) {
+        try {
+          final normalizedPath =
+              p.normalize(p.absolute(permanentPath)).replaceAll('\\', '/');
+          final lowerPath = normalizedPath.toLowerCase();
+          if (lowerPath != appImagesPrefix &&
+              !lowerPath.startsWith('$appImagesPrefix/')) {
+            debugPrint(
+              '⚠️ [ImageSync] Path is outside app_images; skipped: $permanentPath',
+            );
+            continue;
+          }
+
+          final file = File(normalizedPath);
+          if (!await file.exists()) {
+            debugPrint(
+              '⚠️ [ImageSync] Copied file no longer exists; skipped: $permanentPath',
+            );
+            continue;
+          }
+
+          final extension = p.extension(normalizedPath);
+          final metadata = ImageSyncMetadata.create(
+            factoryId: factoryId,
+            recordSyncId: recordSyncId,
+            recordType: 'customers',
+            localOriginalPath: normalizedPath,
+            format:
+                extension.isEmpty ? null : extension.substring(1).toLowerCase(),
+            bytes: await file.length(),
+          );
+          await service.register(metadata);
+        } catch (e) {
+          debugPrint(
+            '❌ [ImageSync] Isolated registration failure for $permanentPath: $e',
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint(
+        '❌ [ImageSync] Post-save registration setup failed: $e',
+      );
+    }
+  }
+
   /// تحويل سجل Hive إلى تنسيق جدول customers في Supabase
   Map<String, dynamic> _buildCustomerPayload(Map<String, dynamic> r) {
+    final sources = <dynamic>[
+      r['imagePaths'],
+      r['image_paths'],
+      widget.existingData?['imagePaths'],
+      widget.existingData?['image_paths'],
+    ];
+    if (widget.existingDataKey != null) {
+      try {
+        final currentRecord = _savedSheetSizesBox.get(widget.existingDataKey);
+        if (currentRecord is Map) {
+          sources.addAll([
+            currentRecord['imagePaths'],
+            currentRecord['image_paths'],
+          ]);
+        }
+      } catch (e) {
+        debugPrint('⚠️ تعذر قراءة refs القديمة للحماية من فقدان الرابط: $e');
+      }
+    }
+
+    final remoteImagePaths = <String>[];
+    for (final source in sources) {
+      if (source is! List) continue;
+      for (final item in source) {
+        final path = item.toString();
+        if ((path.startsWith('http://') || path.startsWith('https://')) &&
+            !remoteImagePaths.contains(path)) {
+          remoteImagePaths.add(path);
+        }
+      }
+    }
     return {
       'sync_id': r['sync_id'],
       'client_name': r['clientName'],
@@ -542,7 +708,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       'is_sheet': r['isSheet'],
       'date': r['date'],
       'is_client_record': r['isClientRecord'],
-      'image_paths': r['imagePaths'] ?? r['image_paths'] ?? [],
+      'image_paths': remoteImagePaths,
       'product_state': r['product_state'] ?? r['productState'] ?? 'مطبوع',
       'notes': r['notes'] ?? '',
       'form_number': r['form_number'] ?? r['formNumber'],
@@ -653,12 +819,22 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
           if (path.startsWith('http')) {
             return path; // الاحتفاظ برابط الإنترنت كنص (String)
           } else if (!path.contains('/') && !path.contains('\\')) {
-            return File('$imageDirPath/$path'); // استعادة الملف المحلي
+            final file = File('$imageDirPath/$path');
+            _existingCapturedPaths.add(file.path);
+            return file; // استعادة الملف المحلي
           }
           final f = File(path);
-          if (f.existsSync()) return f;
-          final fallback = File('$imageDirPath/${path.split('/').last.split('\\').last}');
-          if (fallback.existsSync()) return fallback;
+          if (f.existsSync()) {
+            _existingCapturedPaths.add(f.path);
+            return f;
+          }
+          final fallback =
+              File('$imageDirPath/${path.split('/').last.split('\\').last}');
+          if (fallback.existsSync()) {
+            _existingCapturedPaths.add(fallback.path);
+            return fallback;
+          }
+          _existingCapturedPaths.add(f.path);
           return f; // مسار محلي كامل
         }).toList();
       }
@@ -837,7 +1013,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                     : "إضافة صنف"),
         centerTitle: true,
         actions: [
-          if (_isUploading || _isProcessing)
+          if (_isProcessing)
             const Padding(
               padding: EdgeInsets.symmetric(horizontal: 16),
               child: SizedBox(
