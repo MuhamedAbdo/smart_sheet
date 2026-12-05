@@ -103,7 +103,7 @@ mixin CustomerSync on SyncServiceBase {
             final item = box.getAt(i);
             if (item is Map && item['sync_id'] == syncId) {
               existingKey = box.keyAt(i);
-              _mergeLocalCustomerFields(
+              await _mergeLocalCustomerFields(
                   hiveRecord, item, hasSheetDetails, factoryId);
               break;
             }
@@ -185,9 +185,6 @@ mixin CustomerSync on SyncServiceBase {
         return;
       }
 
-      final appDir = await getApplicationDocumentsDirectory();
-      final imagesDir = Directory('${appDir.path}/images');
-
       final recordsList = <Map<String, dynamic>>[];
       for (final key in box.keys) {
         final item = box.get(key);
@@ -202,73 +199,6 @@ mixin CustomerSync on SyncServiceBase {
                 ? r['id'].toString().trim()
                 : '${r['clientName'] ?? ''}_${factoryId}_${r['productCode'] ?? ''}');
         if (syncId.isEmpty) continue;
-
-        // ─── فحص وترحيل الصور إلى Cloudinary قبل الرفع المباشر ─────────────
-        final rawImages = (r['imagePaths'] ?? r['image_paths']);
-        final List<String> currentImagePaths = (rawImages is List)
-            ? rawImages.map((e) => e.toString()).toList()
-            : <String>[];
-
-        final List<String> finalImagePaths = [];
-        bool imagesModified = false;
-
-        for (final rawPath in currentImagePaths) {
-          final imgPath = rawPath.trim();
-          if (imgPath.isEmpty) continue;
-
-          // 1. إذا كان الرابط موجوداً مسبقاً على res.cloudinary.com
-          if (imgPath.contains('res.cloudinary.com')) {
-            finalImagePaths.add(imgPath);
-            continue;
-          }
-
-          // 2. فحص هل يوجد ملف محلي للصورة (مسار محلي كامل، أو ملف في مجلد images)
-          File? localFile;
-          if (!imgPath.startsWith('http')) {
-            final directFile = File(imgPath);
-            if (directFile.existsSync()) {
-              localFile = directFile;
-            }
-          }
-          if (localFile == null) {
-            final fileName = p.basename(imgPath);
-            final fallbackFile = File('${imagesDir.path}/$fileName');
-            if (fallbackFile.existsSync()) {
-              localFile = fallbackFile;
-            }
-          }
-
-          if (localFile != null && localFile.existsSync()) {
-            debugPrint(
-                '📤 [directPushAllCustomers] رفع صورة محلية إلى Cloudinary ($syncId): ${localFile.path}');
-            final uploadedUrl = await CloudinaryService.uploadImage(
-              localFile,
-              factoryId: factoryId,
-              compress: true,
-            );
-            if (uploadedUrl != null && uploadedUrl.isNotEmpty) {
-              finalImagePaths.add(uploadedUrl);
-              imagesModified = true;
-              debugPrint(
-                  '✅ [directPushAllCustomers] تم رفع الصورة بنجاح إلى Cloudinary: $uploadedUrl');
-            } else {
-              // عند تعذر الرفع نحتفظ بالمسار لتجنب فقدان المرجع
-              finalImagePaths.add(imgPath);
-            }
-          } else {
-            // الملف غير موجود محلياً (مثلاً رابط http خارجي أو supabase لم ينزل محلياً)
-            // نحتفظ به كما هو حماية للبيانات وعدم حذف أي شيء
-            finalImagePaths.add(imgPath);
-          }
-        }
-
-        if (imagesModified) {
-          r['imagePaths'] = finalImagePaths;
-          r['image_paths'] = finalImagePaths;
-          await box.put(key, r);
-          debugPrint(
-              '💾 [directPushAllCustomers] تم تحديث السجل في Hive بروابط Cloudinary الجديدة ($syncId)');
-        }
 
         // تجهيز تفاصيل الشيت
         final sheetDetailsMap = (r['sheet_details'] is Map)
@@ -322,7 +252,6 @@ mixin CustomerSync on SyncServiceBase {
           'is_client_record': r['isClientRecord'] == true ||
               r['is_client_record'] == true ||
               r['is_client_record'] == 'true',
-          'image_paths': finalImagePaths,
           'form_number':
               r['form_number']?.toString() ?? r['formNumber']?.toString() ?? '',
           'number_of_boxes': double.tryParse(r['number_of_boxes']?.toString() ??
@@ -710,7 +639,7 @@ mixin CustomerSync on SyncServiceBase {
             final item = box.getAt(i);
             if (item is Map && item['sync_id'] == syncId) {
               existingKey = box.keyAt(i);
-              _mergeLocalCustomerFields(
+              await _mergeLocalCustomerFields(
                   hiveRecord, item, hasSheetDetails, myFactoryId);
               break;
             }
@@ -811,12 +740,12 @@ mixin CustomerSync on SyncServiceBase {
     }
   }
 
-  void _mergeLocalCustomerFields(
+  Future<void> _mergeLocalCustomerFields(
     Map<String, dynamic> newRecord,
     Map<dynamic, dynamic> existingRecord,
     bool hasSheetDetails,
     String expectedFactoryId,
-  ) {
+  ) async {
     String? recordSyncId(Map<dynamic, dynamic> record) {
       for (final key in ['sync_id', 'id']) {
         final value = record[key]?.toString().trim();
@@ -844,26 +773,77 @@ mixin CustomerSync on SyncServiceBase {
       return;
     }
 
-    final mergedImageReferences = <String>[];
-    void addReferences(dynamic value, {bool serverReferences = false}) {
-      if (value is! List) return;
-      for (final item in value) {
+    final serverImageReferences = <String>[];
+    final rawServerImages = newRecord['image_paths'];
+    if (rawServerImages is List) {
+      for (final item in rawServerImages) {
         if (item is! String || item.trim().isEmpty) continue;
-        if (serverReferences &&
-            !item.startsWith('http://') &&
-            !item.startsWith('https://')) {
+        final uri = Uri.tryParse(item);
+        final scheme = uri?.scheme.toLowerCase();
+        if (uri == null ||
+            (scheme != 'http' && scheme != 'https') ||
+            !uri.hasAuthority ||
+            uri.host.isEmpty ||
+            serverImageReferences.contains(item)) {
           continue;
         }
-        if (!mergedImageReferences.contains(item)) {
-          mergedImageReferences.add(item);
-        }
+        serverImageReferences.add(item);
       }
     }
 
-    addReferences(existingRecord['imagePaths']);
-    addReferences(existingRecord['image_paths']);
-    addReferences(newRecord['imagePaths'], serverReferences: true);
-    addReferences(newRecord['image_paths'], serverReferences: true);
+    final imageSyncBox = Hive.isBoxOpen('image_sync')
+        ? Hive.box<dynamic>('image_sync')
+        : await Hive.openBox<dynamic>('image_sync');
+    final selectedLocalReferences = <String>[];
+    final selectedImages = <String>[
+      if (existingRecord['imagePaths'] is List)
+        ...(existingRecord['imagePaths'] as List).whereType<String>(),
+      if (existingRecord['image_paths'] is List)
+        ...(existingRecord['image_paths'] as List).whereType<String>(),
+    ];
+    for (final reference in selectedImages) {
+      final trimmedReference = reference.trim();
+      if (trimmedReference.isEmpty) continue;
+      final uri = Uri.tryParse(trimmedReference);
+      if (uri?.scheme.toLowerCase() == 'http' ||
+          uri?.scheme.toLowerCase() == 'https') {
+        continue;
+      }
+
+      final candidatePath = p.normalize(p.absolute(trimmedReference));
+      final candidateIdentity =
+          Platform.isWindows ? candidatePath.toLowerCase() : candidatePath;
+      final candidateBasename = p.basename(candidateIdentity);
+      final hasActiveRegistration = imageSyncBox.values.any((value) {
+        if (value is! Map ||
+            value['factoryId']?.toString() != factoryId ||
+            value['recordSyncId']?.toString() != incomingSyncId ||
+            value['status'] == 'cancelled' ||
+            !const {
+              'local_registered',
+              'retryable_error',
+              'uploaded_pending_append',
+            }.contains(value['status']?.toString())) {
+          return false;
+        }
+        final localPath = value['localOriginalPath']?.toString();
+        if (localPath == null || localPath.trim().isEmpty) return false;
+        final localIdentity = p.normalize(p.absolute(localPath));
+        final normalizedLocalIdentity =
+            Platform.isWindows ? localIdentity.toLowerCase() : localIdentity;
+        return normalizedLocalIdentity == candidateIdentity ||
+            p.basename(normalizedLocalIdentity) == candidateBasename;
+      });
+      if (hasActiveRegistration &&
+          !selectedLocalReferences.contains(trimmedReference)) {
+        selectedLocalReferences.add(trimmedReference);
+      }
+    }
+
+    final mergedImageReferences = <String>[
+      ...serverImageReferences,
+      ...selectedLocalReferences,
+    ];
     newRecord['imagePaths'] = mergedImageReferences;
     newRecord['image_paths'] = mergedImageReferences;
 

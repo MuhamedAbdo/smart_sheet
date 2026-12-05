@@ -37,7 +37,6 @@ class BackupService {
   // قناة الاتصال لإعادة تشغيل التطبيق
   static const _platform = MethodChannel('com.smart_sheet/app_control');
 
-
   final FlutterLocalNotificationsPlugin _notificationsPlugin =
       FlutterLocalNotificationsPlugin();
 
@@ -760,7 +759,11 @@ class BackupService {
         AndroidNotificationDetails('backup_channel', 'النسخ الاحتياطي',
             importance: Importance.max, priority: Priority.high);
     await _notificationsPlugin.show(
-        id, title, body, const NotificationDetails(android: androidDetails));
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: const NotificationDetails(android: androidDetails),
+    );
   }
 
   Future<String?> _createLocalBackupFile() async {

@@ -45,8 +45,9 @@ Future<void> _showLocalFromRemote(RemoteMessage message) async {
     final plugin = FlutterLocalNotificationsPlugin();
     const androidSettings =
         AndroidInitializationSettings('@mipmap/ic_launcher');
-    await plugin
-        .initialize(const InitializationSettings(android: androidSettings));
+    await plugin.initialize(
+      settings: const InitializationSettings(android: androidSettings),
+    );
     await _displayLocalNotification(plugin, message);
   } catch (e) {
     debugPrint('❌ [FCM] _showLocalFromRemote: $e');
@@ -102,10 +103,10 @@ Future<void> _displayLocalNotification(
       message.data.isNotEmpty ? jsonEncode(message.data) : null;
 
   await plugin.show(
-    message.hashCode,
-    title,
-    body,
-    details,
+    id: message.hashCode,
+    title: title,
+    body: body,
+    notificationDetails: details,
     payload: payloadJson,
   );
 }
@@ -157,7 +158,7 @@ class PushNotificationService {
       // 3. تهيئة Local Notifications لعرض الإشعارات في Foreground
       const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
       await _localNotifications.initialize(
-        const InitializationSettings(android: androidSettings),
+        settings: const InitializationSettings(android: androidSettings),
         onDidReceiveNotificationResponse: _onNotificationTap,
       );
 

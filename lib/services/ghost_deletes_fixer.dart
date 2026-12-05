@@ -26,27 +26,35 @@ class GhostDeletesFixer {
       final Uint8List bytes = await Supabase.instance.client.storage
           .from('backups')
           .download('$factoryId.zip');
-      
+
       await File(tempZipPath).writeAsBytes(bytes);
 
       // 2. Unzip
       final inputStream = InputFileStream(tempZipPath);
-      final archive = ZipDecoder().decodeBuffer(inputStream);
-      for (var file in archive.files) {
-        if (file.isFile) {
-          final outputStream = OutputFileStream(p.join(ghostFixDir.path, file.name));
-          file.writeContent(outputStream);
-          outputStream.close();
+      try {
+        final archive = ZipDecoder().decodeStream(inputStream);
+        for (var file in archive.files) {
+          if (file.isFile) {
+            final outputStream =
+                OutputFileStream(p.join(ghostFixDir.path, file.name));
+            try {
+              file.writeContent(outputStream);
+            } finally {
+              outputStream.closeSync();
+            }
+          }
         }
+      } finally {
+        inputStream.closeSync();
       }
-      inputStream.close();
 
       // 3. Find flexo_production_reports_box.hive and rename it so Hive can open it without conflict
       File? originalInkFile;
       for (final entity in ghostFixDir.listSync(recursive: true)) {
         if (entity is File) {
           final bName = p.basename(entity.path).toLowerCase();
-          if (bName == 'inkreports.hive' || bName == 'flexo_production_reports_box.hive') {
+          if (bName == 'inkreports.hive' ||
+              bName == 'flexo_production_reports_box.hive') {
             originalInkFile = entity;
             break;
           }
@@ -56,15 +64,18 @@ class GhostDeletesFixer {
       if (originalInkFile == null || !originalInkFile.existsSync()) {
         return '❌ لم يتم العثور على تقارير الإنتاج في النسخة الاحتياطية السحابية.';
       }
-      
-      final tempBoxName = 'ghost_inkreports_${DateTime.now().millisecondsSinceEpoch}';
+
+      final tempBoxName =
+          'ghost_inkreports_${DateTime.now().millisecondsSinceEpoch}';
       // Rename it in its CURRENT directory (which might be a sub-folder)
-      final renamedInkFile = File(p.join(originalInkFile.parent.path, '$tempBoxName.hive'));
+      final renamedInkFile =
+          File(p.join(originalInkFile.parent.path, '$tempBoxName.hive'));
       originalInkFile.renameSync(renamedInkFile.path);
 
       // 4. Open the temp box from that specific sub-folder!
-      final box = await Hive.openBox(tempBoxName, path: originalInkFile.parent.path);
-      
+      final box =
+          await Hive.openBox(tempBoxName, path: originalInkFile.parent.path);
+
       int recoveredCount = 0;
       const uuid = Uuid();
 
@@ -80,33 +91,37 @@ class GhostDeletesFixer {
             continue;
           }
         }
-          
+
         // Generate new IDs to escape the ghost deletes
         final newSyncId = uuid.v4();
-        
+
         mapData['sync_id'] = newSyncId;
         mapData['factory_id'] = factoryId;
         mapData.remove('id'); // Let Supabase generate a new serial ID
-        
+
         // Add (مستعاد) to notes
         final oldNotes = mapData['notes']?.toString() ?? '';
         if (!oldNotes.contains('(مستعاد)')) {
-            mapData['notes'] = oldNotes.isEmpty ? '(مستعاد)' : '$oldNotes\n(مستعاد)';
+          mapData['notes'] =
+              oldNotes.isEmpty ? '(مستعاد)' : '$oldNotes\n(مستعاد)';
         }
 
         // Format check for flexo_production_reports schema
         // Ensure client_name exists
-        if (!mapData.containsKey('client_name') && mapData.containsKey('clientName')) {
-            mapData['client_name'] = mapData['clientName'];
-            mapData.remove('clientName');
+        if (!mapData.containsKey('client_name') &&
+            mapData.containsKey('clientName')) {
+          mapData['client_name'] = mapData['clientName'];
+          mapData.remove('clientName');
         }
-        
+
         // Upsert to Supabase
         try {
-            await Supabase.instance.client.from('flexo_production_reports').upsert(mapData);
-            recoveredCount++;
+          await Supabase.instance.client
+              .from('flexo_production_reports')
+              .upsert(mapData);
+          recoveredCount++;
         } catch (e) {
-            debugPrint('GhostFixer Error inserting record: $e');
+          debugPrint('GhostFixer Error inserting record: $e');
         }
       }
 
@@ -122,4 +137,3 @@ class GhostDeletesFixer {
     }
   }
 }
-

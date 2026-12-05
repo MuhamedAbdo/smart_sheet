@@ -72,6 +72,8 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
   bool _isProcessing = true;
   List<dynamic> _capturedImages = []; // يدعم File محلي و String لرابط Supabase
+  // الصور المحذوفة مؤقتاً — لا يُعتمد حذفها إلا بعد نجاح حفظ السجل
+  final List<dynamic> _pendingImageDeletions = [];
   final Map<String, String> _existingImageReferencesByPath = {};
   String _legacyImagesDirectory = '';
 
@@ -448,6 +450,27 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         ),
       );
 
+      // اعتماد حذف الصور المعلّقة فقط بعد نجاح حفظ السجل وما بعده.
+      // كل صورة تُعالَج باستقلالية حتى لا يمنع فشل واحدة معالجة البقية.
+      if (_pendingImageDeletions.isNotEmpty) {
+        final pendingDeletions = List<dynamic>.from(_pendingImageDeletions);
+        final failedDeletions = <dynamic>[];
+        for (final removedImage in pendingDeletions) {
+          try {
+            await _finalizeImageDeletion(removedImage);
+          } catch (error, stackTrace) {
+            failedDeletions.add(removedImage);
+            debugPrint(
+              '[ImageSync] Could not finalize image deletion: $error\n$stackTrace',
+            );
+          }
+        }
+        // نحتفظ بالصور الفاشلة فقط حتى لا نفقد عمليات الحذف التي لم تنجح.
+        _pendingImageDeletions
+          ..clear()
+          ..addAll(failedDeletions);
+      }
+
       if (mounted) {
         // مزامنة سحابية عبر Queue (تعمل offline أيضاً)
         SyncService.instance
@@ -567,6 +590,13 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         recordSyncId: recordSyncId,
         recordType: 'customers',
       );
+      unawaited(service.syncDueImages().catchError(
+        (Object error, StackTrace stackTrace) {
+          debugPrint(
+            '❌ [ImageSync] Worker run after registration failed: $error\n$stackTrace',
+          );
+        },
+      ));
     } catch (e) {
       debugPrint(
         '❌ [ImageSync] Post-save registration setup failed: $e',
@@ -574,20 +604,39 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
-  /// تحويل سجل Hive إلى تنسيق جدول customers في Supabase
-  Map<String, dynamic> _buildCustomerPayload(Map<String, dynamic> r) {
-    final remoteImagePaths = <String>[];
-    for (final source in [r['imagePaths'], r['image_paths']]) {
-      if (source is! List) continue;
-      for (final item in source) {
-        final path = item.toString();
-        if ((path.startsWith('http://') || path.startsWith('https://')) &&
-            !remoteImagePaths.contains(path)) {
-          remoteImagePaths.add(path);
-        }
+  Future<void> _finalizeImageDeletion(dynamic removedImage) async {
+    final syncId =
+        (widget.existingData?['sync_id'] ?? widget.existingData?['id'])
+            ?.toString()
+            .trim();
+    if (syncId == null || syncId.isEmpty) {
+      debugPrint('[ImageSync] Cannot cancel an image without a customer ID');
+      return;
+    }
+
+    final factoryId = (await SupabaseManager.getFactoryId())?.trim() ?? '';
+    if (factoryId.isEmpty) {
+      throw StateError('Cannot cancel an image without a factory ID');
+    }
+
+    final imageReference =
+        removedImage is File ? removedImage.path : removedImage.toString();
+    try {
+      await ImageSyncService().cancelImage(
+        factoryId: factoryId,
+        recordSyncId: syncId,
+        imageReference: imageReference,
+      );
+    } finally {
+      if (removedImage is String && removedImage.startsWith('http')) {
+        await CacheHelper.deleteImageCache(removedImage);
       }
     }
-    return {
+  }
+
+  /// تحويل سجل Hive إلى تنسيق جدول customers في Supabase
+  Map<String, dynamic> _buildCustomerPayload(Map<String, dynamic> r) {
+    final payload = <String, dynamic>{
       'sync_id': r['sync_id'],
       'client_name': r['clientName'],
       'product_name': r['productName'],
@@ -599,7 +648,6 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       'is_sheet': r['isSheet'],
       'date': r['date'],
       'is_client_record': r['isClientRecord'],
-      'image_paths': remoteImagePaths,
       'product_state': r['product_state'] ?? r['productState'] ?? 'مطبوع',
       'notes': r['notes'] ?? '',
       'form_number': r['form_number'] ?? r['formNumber'],
@@ -628,6 +676,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         'number_of_boxes': r['number_of_boxes'] ?? r['numberOfBoxes'],
       },
     };
+    return payload;
   }
 
   // ديالوج التعارض (إستبدال أو إلغاء)
@@ -684,12 +733,44 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     final appDir = await getApplicationDocumentsDirectory();
     final imageDirPath = '${appDir.path}/images';
     _legacyImagesDirectory = imageDirPath;
+    _existingImageReferencesByPath.clear();
+    final loadedImages = <dynamic>[];
 
     void rememberExistingReference(File file, String reference) {
       _existingImageReferencesByPath.putIfAbsent(
         localImagePathKey(file.path),
         () => reference,
       );
+    }
+
+    final rawImages = data['imagePaths'] ?? data['image_paths'];
+    if (rawImages is List) {
+      for (final rawImage in rawImages) {
+        final path = rawImage.toString();
+        final scheme = Uri.tryParse(path)?.scheme.toLowerCase();
+        if (scheme == 'http' || scheme == 'https') {
+          loadedImages.add(path);
+          continue;
+        }
+
+        late final File file;
+        if (!path.contains('/') && !path.contains('\\')) {
+          file = File('$imageDirPath/$path');
+        } else {
+          final candidate = File(path);
+          if (candidate.existsSync()) {
+            file = candidate;
+          } else {
+            final fallback = File(
+              '$imageDirPath/${path.split('/').last.split('\\').last}',
+            );
+            file = fallback.existsSync() ? fallback : candidate;
+          }
+        }
+
+        rememberExistingReference(file, path);
+        loadedImages.add(file);
+      }
     }
 
     setState(() {
@@ -711,32 +792,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
           : 'مطبوع';
       notesController.text = data['notes']?.toString() ?? '';
 
-      final rawImages = data['imagePaths'] ?? data['image_paths'];
-      if (rawImages is List) {
-        _capturedImages = rawImages.map((p) {
-          String path = p.toString();
-          if (path.startsWith('http')) {
-            return path; // الاحتفاظ برابط الإنترنت كنص (String)
-          } else if (!path.contains('/') && !path.contains('\\')) {
-            final file = File('$imageDirPath/$path');
-            rememberExistingReference(file, path);
-            return file; // استعادة الملف المحلي
-          }
-          final f = File(path);
-          if (f.existsSync()) {
-            rememberExistingReference(f, path);
-            return f;
-          }
-          final fallback =
-              File('$imageDirPath/${path.split('/').last.split('\\').last}');
-          if (fallback.existsSync()) {
-            rememberExistingReference(fallback, path);
-            return fallback;
-          }
-          rememberExistingReference(f, path);
-          return f; // مسار محلي كامل
-        }).toList();
-      }
+      _capturedImages = loadedImages;
 
       sheetLengthManualController.text =
           data['sheetLengthManual']?.toString() ??
@@ -1018,12 +1074,10 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                               content: "هل أنت متأكد من حذف هذه الصورة؟",
                               onConfirm: () {
                                 final messenger = ScaffoldMessenger.of(context);
-                                setState(() => _capturedImages.removeAt(index));
-
-                                if (removedImage is String &&
-                                    removedImage.startsWith('http')) {
-                                  CacheHelper.deleteImageCache(removedImage);
-                                }
+                                setState(() {
+                                  _capturedImages.removeAt(index);
+                                  _pendingImageDeletions.add(removedImage);
+                                });
 
                                 messenger.clearSnackBars();
                                 UIUtils.showUndoSnackBar(
@@ -1031,8 +1085,12 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                                   message: "تم حذف الصورة",
                                   onUndo: () {
                                     messenger.clearSnackBars();
-                                    setState(() => _capturedImages.insert(
-                                        index, removedImage));
+                                    setState(() {
+                                      _capturedImages.insert(
+                                          index, removedImage);
+                                      _pendingImageDeletions
+                                          .remove(removedImage);
+                                    });
                                   },
                                 );
                               },

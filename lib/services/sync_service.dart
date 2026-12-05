@@ -628,10 +628,10 @@ class SyncService extends SyncServiceBase
             NotificationDetails(android: androidPlatformChannelSpecifics);
 
         await flutterLocalNotificationsPlugin.show(
-          DateTime.now().millisecond,
-          cleanTitle,
-          cleanBody,
-          platformChannelSpecifics,
+          id: DateTime.now().millisecond,
+          title: cleanTitle,
+          body: cleanBody,
+          notificationDetails: platformChannelSpecifics,
           payload: jsonEncode(effectivePayload),
         );
       } catch (e) {

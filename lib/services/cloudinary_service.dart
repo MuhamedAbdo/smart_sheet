@@ -35,11 +35,93 @@ class MigrationProgress {
   });
 }
 
+class CloudinaryUploadResult {
+  final String publicId;
+  final String secureUrl;
+
+  const CloudinaryUploadResult({
+    required this.publicId,
+    required this.secureUrl,
+  });
+}
+
 class CloudinaryService {
   static const String _cloudName = 'f0yihpiy';
   static const String _uploadPreset = 'smart_sheet_preset';
   static const String _endpoint =
       'https://api.cloudinary.com/v1_1/$_cloudName/image/upload';
+
+  static Future<CloudinaryUploadResult> uploadSignedWebp(
+    File webpFile, {
+    required Map<String, dynamic> signedParameters,
+    http.Client? httpClient,
+  }) async {
+    if (!webpFile.path.toLowerCase().endsWith('.webp')) {
+      throw ArgumentError.value(
+        webpFile.path,
+        'webpFile',
+        'A prepared WebP file is required',
+      );
+    }
+    if (!await webpFile.exists() || await webpFile.length() == 0) {
+      throw const FileSystemException('Prepared WebP file is missing or empty');
+    }
+
+    const requiredParameters = [
+      'api_key',
+      'timestamp',
+      'folder',
+      'public_id',
+      'signature',
+      'overwrite',
+    ];
+    for (final parameter in requiredParameters) {
+      final value = signedParameters[parameter]?.toString().trim() ?? '';
+      if (value.isEmpty) {
+        throw FormatException('Missing signed upload parameter: $parameter');
+      }
+    }
+    if (signedParameters['overwrite'].toString() != 'true') {
+      throw const FormatException(
+        'Cloudinary upload must use the reserved-ID overwrite strategy',
+      );
+    }
+
+    final client = httpClient ?? http.Client();
+    try {
+      final request = http.MultipartRequest('POST', Uri.parse(_endpoint));
+      for (final parameter in requiredParameters) {
+        request.fields[parameter] = signedParameters[parameter].toString();
+      }
+      request.files
+          .add(await http.MultipartFile.fromPath('file', webpFile.path));
+
+      final streamedResponse =
+          await client.send(request).timeout(const Duration(seconds: 30));
+      final response = await http.Response.fromStream(streamedResponse);
+      if (response.statusCode != 200) {
+        throw HttpException(
+          'Cloudinary signed upload failed with status '
+          '${response.statusCode}',
+        );
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) {
+        throw const FormatException('Invalid Cloudinary upload response');
+      }
+      final secureUrl = decoded['secure_url']?.toString().trim() ?? '';
+      final publicId = decoded['public_id']?.toString().trim() ?? '';
+      if (secureUrl.isEmpty || publicId.isEmpty) {
+        throw const FormatException(
+          'Cloudinary response is missing secure_url or public_id',
+        );
+      }
+      return CloudinaryUploadResult(publicId: publicId, secureUrl: secureUrl);
+    } finally {
+      if (httpClient == null) client.close();
+    }
+  }
 
   /// ضغط وتحويل الصورة محلياً إلى صيغة WebP بأبعاد وجودة مناسبة
   /// (الحد الأدنى للأبعاد 1080x1080 وجودة 80)

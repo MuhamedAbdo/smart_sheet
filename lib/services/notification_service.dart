@@ -13,7 +13,7 @@ class NotificationService {
       android: initializationSettingsAndroid,
     );
 
-    await _notificationsPlugin.initialize(initializationSettings);
+    await _notificationsPlugin.initialize(settings: initializationSettings);
   }
 
   static Future<void> showNotification({
@@ -33,6 +33,11 @@ class NotificationService {
     const NotificationDetails platformDetails =
         NotificationDetails(android: androidDetails);
 
-    await _notificationsPlugin.show(id, title, body, platformDetails);
+    await _notificationsPlugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: platformDetails,
+    );
   }
 }

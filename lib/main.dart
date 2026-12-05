@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -18,6 +19,7 @@ import 'package:smart_sheet/screens/home_screen.dart';
 import 'package:smart_sheet/screens/settings_screen.dart';
 import 'package:smart_sheet/screens/die_cutting_forms_screen.dart';
 import 'package:smart_sheet/services/notification_navigation_service.dart';
+import 'package:smart_sheet/services/image_sync_service.dart';
 
 import 'package:window_manager/window_manager.dart';
 import 'package:smart_sheet/services/windows_tray_service.dart';
@@ -560,7 +562,7 @@ Future<void> _initializeNotifications() async {
 
   const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
   await flutterLocalNotificationsPlugin.initialize(
-    const InitializationSettings(android: androidSettings),
+    settings: const InitializationSettings(android: androidSettings),
     onDidReceiveNotificationResponse: (NotificationResponse response) async {
       NotificationNavigationService.handleJsonPayload(response.payload);
     },
@@ -598,6 +600,7 @@ class _SmartSheetAppState extends State<SmartSheetApp>
     // ✅ بدء مستمع Kill Switch بعد أول بناء للتطبيق
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startKillSwitchListener();
+      _syncDueImages();
     });
   }
 
@@ -703,12 +706,23 @@ class _SmartSheetAppState extends State<SmartSheetApp>
     });
   }
 
+  void _syncDueImages() {
+    unawaited(ImageSyncService().syncDueImages().catchError(
+      (Object error, StackTrace stackTrace) {
+        debugPrint(
+          '❌ SmartSheetApp: ImageSync worker failed: $error\n$stackTrace',
+        );
+      },
+    ));
+  }
+
   /// إعادة تهيئة الـ Realtime channels عند العودة للمقدمة —
   /// على Android يقوم النظام بإيقاف WebSocket في الخلفية،
   /// مما يُفضي إلى فقدان أحداث live_sessions على الأجهزة غير المُنشئة للجلسة.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _syncDueImages();
       final now = DateTime.now();
 
       // تحديد مدة الـ Debounce بناءً على المنصة:

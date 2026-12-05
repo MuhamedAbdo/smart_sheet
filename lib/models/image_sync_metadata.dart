@@ -1,8 +1,9 @@
 import 'package:uuid/uuid.dart';
 
 class ImageSyncMetadata {
-  static const int currentSchemaVersion = 1;
+  static const int currentSchemaVersion = 3;
   static const String initialStatus = 'local_registered';
+  static const String cancelledStatus = 'cancelled';
 
   final int schemaVersion;
   final String imageId;
@@ -11,6 +12,7 @@ class ImageSyncMetadata {
   final String recordType;
   final String localOriginalPath;
   final String? localWebpPath;
+  final String? cloudinaryFolder;
   final String? publicId;
   final String? secureUrl;
   final String? format;
@@ -18,9 +20,17 @@ class ImageSyncMetadata {
   final int? width;
   final int? height;
   final String status;
+  final bool cancellationSynced;
   final int retryCount;
   final DateTime? nextRetryAt;
   final String? lastError;
+  // Independent Cloudinary asset deletion state. These never reuse the
+  // cancellation retry fields above and default to safe values so existing
+  // Hive records remain readable.
+  final bool cloudinaryDeletionSynced;
+  final int cloudinaryDeletionRetryCount;
+  final DateTime? cloudinaryDeletionNextRetryAt;
+  final String? cloudinaryDeletionLastError;
   final DateTime createdAt;
   final DateTime updatedAt;
   final String? contentSha256;
@@ -36,6 +46,7 @@ class ImageSyncMetadata {
     required this.recordType,
     required this.localOriginalPath,
     this.localWebpPath,
+    this.cloudinaryFolder,
     this.publicId,
     this.secureUrl,
     this.format,
@@ -43,9 +54,14 @@ class ImageSyncMetadata {
     this.width,
     this.height,
     this.status = initialStatus,
+    this.cancellationSynced = false,
     this.retryCount = 0,
     this.nextRetryAt,
     this.lastError,
+    this.cloudinaryDeletionSynced = false,
+    this.cloudinaryDeletionRetryCount = 0,
+    this.cloudinaryDeletionNextRetryAt,
+    this.cloudinaryDeletionLastError,
     required this.createdAt,
     required this.updatedAt,
     this.contentSha256,
@@ -132,6 +148,7 @@ class ImageSyncMetadata {
       'recordType',
       'localOriginalPath',
       'localWebpPath',
+      'cloudinaryFolder',
       'publicId',
       'secureUrl',
       'format',
@@ -139,9 +156,14 @@ class ImageSyncMetadata {
       'width',
       'height',
       'status',
+      'cancellationSynced',
       'retryCount',
       'nextRetryAt',
       'lastError',
+      'cloudinaryDeletionSynced',
+      'cloudinaryDeletionRetryCount',
+      'cloudinaryDeletionNextRetryAt',
+      'cloudinaryDeletionLastError',
       'createdAt',
       'updatedAt',
       'contentSha256',
@@ -183,6 +205,7 @@ class ImageSyncMetadata {
       recordType: recordType,
       localOriginalPath: localOriginalPath,
       localWebpPath: map['localWebpPath']?.toString(),
+      cloudinaryFolder: map['cloudinaryFolder']?.toString(),
       publicId: map['publicId']?.toString(),
       secureUrl: map['secureUrl']?.toString(),
       format: map['format']?.toString(),
@@ -192,9 +215,17 @@ class ImageSyncMetadata {
       status: map['status']?.toString().trim().isNotEmpty == true
           ? map['status'].toString()
           : initialStatus,
+      cancellationSynced: map['cancellationSynced'] == true,
       retryCount: _nullableInt(map['retryCount']) ?? 0,
       nextRetryAt: _nullableUtc(map['nextRetryAt']),
       lastError: map['lastError']?.toString(),
+      cloudinaryDeletionSynced: map['cloudinaryDeletionSynced'] == true,
+      cloudinaryDeletionRetryCount:
+          _nullableInt(map['cloudinaryDeletionRetryCount']) ?? 0,
+      cloudinaryDeletionNextRetryAt:
+          _nullableUtc(map['cloudinaryDeletionNextRetryAt']),
+      cloudinaryDeletionLastError:
+          map['cloudinaryDeletionLastError']?.toString(),
       createdAt: _requiredUtc(map['createdAt'], 'createdAt'),
       updatedAt: _requiredUtc(map['updatedAt'], 'updatedAt'),
       contentSha256: map['contentSha256']?.toString(),
@@ -216,6 +247,7 @@ class ImageSyncMetadata {
       'recordType': recordType,
       'localOriginalPath': localOriginalPath,
       'localWebpPath': localWebpPath,
+      'cloudinaryFolder': cloudinaryFolder,
       'publicId': publicId,
       'secureUrl': secureUrl,
       'format': format,
@@ -223,9 +255,15 @@ class ImageSyncMetadata {
       'width': width,
       'height': height,
       'status': status,
+      'cancellationSynced': cancellationSynced,
       'retryCount': retryCount,
       'nextRetryAt': nextRetryAt?.toUtc().toIso8601String(),
       'lastError': lastError,
+      'cloudinaryDeletionSynced': cloudinaryDeletionSynced,
+      'cloudinaryDeletionRetryCount': cloudinaryDeletionRetryCount,
+      'cloudinaryDeletionNextRetryAt':
+          cloudinaryDeletionNextRetryAt?.toUtc().toIso8601String(),
+      'cloudinaryDeletionLastError': cloudinaryDeletionLastError,
       'createdAt': createdAt.toUtc().toIso8601String(),
       'updatedAt': updatedAt.toUtc().toIso8601String(),
       'contentSha256': contentSha256,

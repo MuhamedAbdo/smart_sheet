@@ -30,7 +30,7 @@ dependencies:
   printing: ^5.14.2
 
   # رسوم متحركة
-  lottie: ^2.7.0
+  lottie: ^3.4.0
 
   # تخزين الإعدادات
   shared_preferences: ^2.2.2
@@ -39,7 +39,7 @@ dependencies:
   path: ^1.8.3
 
   # ZIP للنسخة الاحتياطية
-  archive: ^3.5.1
+  archive: ^4.5.0
 
   # فتح الروابط
   url_launcher: ^6.3.2
@@ -57,7 +57,7 @@ dependencies:
   open_file: ^3.5.10
   file_picker: ^10.3.7
   supabase_flutter: ^2.12.0
-  flutter_local_notifications: ^19.5.0
+  flutter_local_notifications: ^22.0.0
   flutter_foreground_task: ^9.1.0
   flutter_native_contact_picker: ^0.0.11
   arabic_reshaper: ^0.0.1
