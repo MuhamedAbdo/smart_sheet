@@ -30,6 +30,7 @@ import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
+import 'package:smart_sheet/utils/edited_image_selection.dart';
 import 'package:path/path.dart' as p;
 
 class AddSheetSizeScreen extends StatefulWidget {
@@ -71,9 +72,10 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   final notesController = TextEditingController();
   String _productState = "مطبوع";
 
-  bool _isProcessing = false;
+  bool _isProcessing = true;
   List<dynamic> _capturedImages = []; // يدعم File محلي و String لرابط Supabase
-  final Set<String> _existingCapturedPaths = {};
+  final Map<String, String> _existingImageReferencesByPath = {};
+  String _legacyImagesDirectory = '';
 
   bool isSheet = false;
   bool isOverFlap = false;
@@ -106,7 +108,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   Future<void> _init() async {
     _savedSheetSizesBox = await Hive.openBox('savedSheetSizes');
     if (widget.existingData != null) {
-      _loadExistingData(widget.existingData!);
+      await _loadExistingData(widget.existingData!);
       _originalClientName =
           widget.existingData!['clientName']?.toString().trim();
       _originalClientCode =
@@ -115,6 +117,9 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       // تعبئة اسم العميل تلقائياً عند الإضافة من شاشة تفاصيل العميل
       clientNameController.text = widget.clientName!;
       _originalClientName = widget.clientName!.trim();
+    }
+    if (mounted) {
+      setState(() => _isProcessing = false);
     }
   }
 
@@ -221,77 +226,22 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         }
       }
 
-      // حفظ الصور الجديدة في مجلد دائم داخل التطبيق فقط.
-      // لا تُرفع إلى Cloudinary ولا تُرسل مسارات الجهاز إلى Supabase في هذه المرحلة.
-      final existingSources = <dynamic>[
-        widget.existingData?['imagePaths'],
-        widget.existingData?['image_paths'],
-      ];
-      if (widget.existingDataKey != null) {
-        try {
-          final currentRecord = _savedSheetSizesBox.get(widget.existingDataKey);
-          if (currentRecord is Map) {
-            existingSources.addAll([
-              currentRecord['imagePaths'],
-              currentRecord['image_paths'],
-            ]);
-          }
-        } catch (e) {
+      // The edited selection is authoritative; removed references are not restored.
+      final imageSelection = await buildEditedImageSelection(
+        selectedImages: _capturedImages,
+        existingReferencesByLocalPath: _existingImageReferencesByPath,
+        legacyImagesDirectory: _legacyImagesDirectory,
+        isWeb: kIsWeb,
+        copyNewImage: saveImagePermanently,
+        onImageError: (error, stackTrace) {
           debugPrint(
-              '⚠️ تعذر قراءة مراجع الصور القديمة من Hive؛ سيتم حفظ بقية البيانات: $e');
-        }
-      }
-
-      final List<String> finalImageUrls = [];
-      final List<String> newlyCopiedImagePaths = [];
-      for (final source in existingSources) {
-        if (source is List) {
-          for (final item in source) {
-            final path = item.toString();
-            if (path.isNotEmpty && !finalImageUrls.contains(path)) {
-              finalImageUrls.add(path);
-            }
-          }
-        }
-      }
-
-      if (!kIsWeb) {
-        for (final item in _capturedImages) {
-          try {
-            if (item is String) {
-              if (item.startsWith('http')) {
-                if (!finalImageUrls.contains(item)) finalImageUrls.add(item);
-              } else if (item.isNotEmpty &&
-                  !finalImageUrls.contains(item) &&
-                  !_existingCapturedPaths.contains(item)) {
-                final file = File(item);
-                if (!await file.exists()) continue;
-                final permanentPath = await saveImagePermanently(file);
-                if (!finalImageUrls.contains(permanentPath)) {
-                  finalImageUrls.add(permanentPath);
-                }
-                if (!newlyCopiedImagePaths.contains(permanentPath)) {
-                  newlyCopiedImagePaths.add(permanentPath);
-                }
-              }
-            } else if (item is File) {
-              if (!_existingCapturedPaths.contains(item.path)) {
-                if (!await item.exists()) continue;
-                final permanentPath = await saveImagePermanently(item);
-                if (!finalImageUrls.contains(permanentPath)) {
-                  finalImageUrls.add(permanentPath);
-                }
-                if (!newlyCopiedImagePaths.contains(permanentPath)) {
-                  newlyCopiedImagePaths.add(permanentPath);
-                }
-              }
-            }
-          } catch (e) {
-            debugPrint(
-                '⚠️ فشل نسخ صورة مستقلة؛ سيستمر حفظ سجل العميل/الصنف: $e');
-          }
-        }
-      }
+            '⚠️ فشل نسخ صورة مستقلة؛ سيستمر حفظ سجل العميل/الصنف: '
+            '$error\n$stackTrace',
+          );
+        },
+      );
+      final finalImageUrls = imageSelection.imagePaths;
+      final newlyCopiedImagePaths = imageSelection.newlyCopiedImagePaths;
 
       final String syncId = widget.existingData?['sync_id']?.toString() ??
           widget.existingData?['id']?.toString() ??
@@ -493,9 +443,11 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         }
       }
 
-      await _registerNewlyCopiedImages(
-        committedKey: committedKey,
-        newlyCopiedImagePaths: newlyCopiedImagePaths,
+      await registerImagesAfterCommit(
+        () => _registerNewlyCopiedImages(
+          committedKey: committedKey,
+          newlyCopiedImagePaths: newlyCopiedImagePaths,
+        ),
       );
 
       if (mounted) {
@@ -665,28 +617,8 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
   /// تحويل سجل Hive إلى تنسيق جدول customers في Supabase
   Map<String, dynamic> _buildCustomerPayload(Map<String, dynamic> r) {
-    final sources = <dynamic>[
-      r['imagePaths'],
-      r['image_paths'],
-      widget.existingData?['imagePaths'],
-      widget.existingData?['image_paths'],
-    ];
-    if (widget.existingDataKey != null) {
-      try {
-        final currentRecord = _savedSheetSizesBox.get(widget.existingDataKey);
-        if (currentRecord is Map) {
-          sources.addAll([
-            currentRecord['imagePaths'],
-            currentRecord['image_paths'],
-          ]);
-        }
-      } catch (e) {
-        debugPrint('⚠️ تعذر قراءة refs القديمة للحماية من فقدان الرابط: $e');
-      }
-    }
-
     final remoteImagePaths = <String>[];
-    for (final source in sources) {
+    for (final source in [r['imagePaths'], r['image_paths']]) {
       if (source is! List) continue;
       for (final item in source) {
         final path = item.toString();
@@ -789,9 +721,17 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
   // --- باقي الدوال (الكاميرا، الحسابات، إلخ) كما هي تماماً ---
 
-  void _loadExistingData(Map data) async {
+  Future<void> _loadExistingData(Map data) async {
     final appDir = await getApplicationDocumentsDirectory();
     final imageDirPath = '${appDir.path}/images';
+    _legacyImagesDirectory = imageDirPath;
+
+    void rememberExistingReference(File file, String reference) {
+      _existingImageReferencesByPath.putIfAbsent(
+        localImagePathKey(file.path),
+        () => reference,
+      );
+    }
 
     setState(() {
       _processType = data['processType'] ?? 'تفصيل';
@@ -820,21 +760,21 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
             return path; // الاحتفاظ برابط الإنترنت كنص (String)
           } else if (!path.contains('/') && !path.contains('\\')) {
             final file = File('$imageDirPath/$path');
-            _existingCapturedPaths.add(file.path);
+            rememberExistingReference(file, path);
             return file; // استعادة الملف المحلي
           }
           final f = File(path);
           if (f.existsSync()) {
-            _existingCapturedPaths.add(f.path);
+            rememberExistingReference(f, path);
             return f;
           }
           final fallback =
               File('$imageDirPath/${path.split('/').last.split('\\').last}');
           if (fallback.existsSync()) {
-            _existingCapturedPaths.add(fallback.path);
+            rememberExistingReference(fallback, path);
             return fallback;
           }
-          _existingCapturedPaths.add(f.path);
+          rememberExistingReference(f, path);
           return f; // مسار محلي كامل
         }).toList();
       }
@@ -1059,41 +999,45 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // --- نموذج الحقول الأساسية ---
-                      SheetSizeForm(
-                        clientNameController: clientNameController,
-                        productNameController: productNameController,
-                        productCodeController: productCodeController,
-                        lengthController: lengthController,
-                        widthController: widthController,
-                        heightController: heightController,
-                        sheetLengthManualController:
-                            sheetLengthManualController,
-                        sheetWidthManualController: sheetWidthManualController,
-                        formNumberController: formNumberController,
-                        numberOfBoxesController: numberOfBoxesController,
-                        onImportForm: _showImportFormDialog,
-                        cuttingType: _cuttingType,
-                        onCuttingTypeChanged: (v) =>
-                            setState(() => _cuttingType = v ?? 'دوبل'),
-                        processType: _processType,
-                        onProcessTypeChanged: (v) =>
-                            setState(() => _processType = v),
-                        isSheet: isSheet,
-                        onSheetChanged: (v) {
-                          setState(() {
-                            isSheet = v ?? false;
-                            if (isSheet) {
-                              heightController.text = "0";
-                            }
-                          });
-                        },
-                        clientNameEnabled: !isLockedMode,
-                        clientNameLocked: isLockedMode,
-                        isAddingClientOnly: isAddingClientOnly,
-                        productState: _productState,
-                        onProductStateChanged: (v) =>
-                            setState(() => _productState = v),
-                        notesController: notesController,
+                      Material(
+                        color: Colors.transparent,
+                        child: SheetSizeForm(
+                          clientNameController: clientNameController,
+                          productNameController: productNameController,
+                          productCodeController: productCodeController,
+                          lengthController: lengthController,
+                          widthController: widthController,
+                          heightController: heightController,
+                          sheetLengthManualController:
+                              sheetLengthManualController,
+                          sheetWidthManualController:
+                              sheetWidthManualController,
+                          formNumberController: formNumberController,
+                          numberOfBoxesController: numberOfBoxesController,
+                          onImportForm: _showImportFormDialog,
+                          cuttingType: _cuttingType,
+                          onCuttingTypeChanged: (v) =>
+                              setState(() => _cuttingType = v ?? 'دوبل'),
+                          processType: _processType,
+                          onProcessTypeChanged: (v) =>
+                              setState(() => _processType = v),
+                          isSheet: isSheet,
+                          onSheetChanged: (v) {
+                            setState(() {
+                              isSheet = v ?? false;
+                              if (isSheet) {
+                                heightController.text = "0";
+                              }
+                            });
+                          },
+                          clientNameEnabled: !isLockedMode,
+                          clientNameLocked: isLockedMode,
+                          isAddingClientOnly: isAddingClientOnly,
+                          productState: _productState,
+                          onProductStateChanged: (v) =>
+                              setState(() => _productState = v),
+                          notesController: notesController,
+                        ),
                       ),
 
                       const SizedBox(height: 16),
