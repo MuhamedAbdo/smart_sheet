@@ -1130,34 +1130,37 @@ class _WorkerFormState extends State<WorkerForm> {
                   child: Text("حدد رقم الواتساب المفضل:",
                       style: TextStyle(fontWeight: FontWeight.bold)),
                 ),
-                RadioGroup<String>(
-                  groupValue: whatsappPhonePreference,
-                  onChanged: (val) {
-                    if (val != null) {
-                      setState(() {
-                        whatsappPhonePreference = val;
-                      });
-                    }
-                  },
-                  child: const Row(
-                    children: [
-                      Expanded(
-                        child: RadioListTile<String>(
-                          title:
-                              Text("الأساسي", style: TextStyle(fontSize: 13)),
-                          value: 'primary',
-                          contentPadding: EdgeInsets.zero,
+                Material(
+                  color: Colors.transparent,
+                  child: RadioGroup<String>(
+                    groupValue: whatsappPhonePreference,
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() {
+                          whatsappPhonePreference = val;
+                        });
+                      }
+                    },
+                    child: const Row(
+                      children: [
+                        Expanded(
+                          child: RadioListTile<String>(
+                            title:
+                                Text("الأساسي", style: TextStyle(fontSize: 13)),
+                            value: 'primary',
+                            contentPadding: EdgeInsets.zero,
+                          ),
                         ),
-                      ),
-                      Expanded(
-                        child: RadioListTile<String>(
-                          title:
-                              Text("الإضافي", style: TextStyle(fontSize: 13)),
-                          value: 'secondary',
-                          contentPadding: EdgeInsets.zero,
+                        Expanded(
+                          child: RadioListTile<String>(
+                            title:
+                                Text("الإضافي", style: TextStyle(fontSize: 13)),
+                            value: 'secondary',
+                            contentPadding: EdgeInsets.zero,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
                 const SizedBox(height: 10),
