@@ -24,14 +24,12 @@ import 'package:smart_sheet/widgets/sheet_size_form.dart';
 import 'package:smart_sheet/widgets/sheet_size_production_table.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/utils/image_utils.dart';
-import 'package:smart_sheet/models/image_sync_metadata.dart';
 import 'package:smart_sheet/services/image_sync_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
 import 'package:smart_sheet/utils/edited_image_selection.dart';
-import 'package:path/path.dart' as p;
 
 class AddSheetSizeScreen extends StatefulWidget {
   final Map? existingData;
@@ -241,7 +239,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         },
       );
       final finalImageUrls = imageSelection.imagePaths;
-      final newlyCopiedImagePaths = imageSelection.newlyCopiedImagePaths;
+      final selectedLocalImagePaths = imageSelection.selectedLocalImagePaths;
 
       final String syncId = widget.existingData?['sync_id']?.toString() ??
           widget.existingData?['id']?.toString() ??
@@ -444,9 +442,9 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       }
 
       await registerImagesAfterCommit(
-        () => _registerNewlyCopiedImages(
+        () => _registerSelectedLocalImages(
           committedKey: committedKey,
-          newlyCopiedImagePaths: newlyCopiedImagePaths,
+          selectedLocalImagePaths: selectedLocalImagePaths,
         ),
       );
 
@@ -499,14 +497,14 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
-  Future<void> _registerNewlyCopiedImages({
+  Future<void> _registerSelectedLocalImages({
     required dynamic committedKey,
-    required List<String> newlyCopiedImagePaths,
+    required List<String> selectedLocalImagePaths,
   }) async {
-    if (newlyCopiedImagePaths.isEmpty) return;
+    if (selectedLocalImagePaths.isEmpty) return;
     if (committedKey == null) {
       debugPrint(
-        '⚠️ [ImageSync] No committed Hive key; copied images were left unregistered',
+        '⚠️ [ImageSync] No committed Hive key; selected images were left unregistered',
       );
       return;
     }
@@ -515,7 +513,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       final committedRecord = _savedSheetSizesBox.get(committedKey);
       if (committedRecord is! Map) {
         debugPrint(
-          '⚠️ [ImageSync] Committed record could not be reread; copied images were left unregistered',
+          '⚠️ [ImageSync] Committed record could not be reread; selected images were left unregistered',
         );
         return;
       }
@@ -523,7 +521,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       final recordSyncId = committedRecord['sync_id']?.toString().trim() ?? '';
       if (recordSyncId.isEmpty) {
         debugPrint(
-          '⚠️ [ImageSync] Committed record has no sync_id; copied images were left unregistered',
+          '⚠️ [ImageSync] Committed record has no sync_id; selected images were left unregistered',
         );
         return;
       }
@@ -538,7 +536,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       }
       if (matchingRecordCount != 1) {
         debugPrint(
-          '⚠️ [ImageSync] sync_id is not unique ($matchingRecordCount matches); copied images were left unregistered',
+          '⚠️ [ImageSync] sync_id is not unique ($matchingRecordCount matches); selected images were left unregistered',
         );
         return;
       }
@@ -546,7 +544,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       final factoryId = (await SupabaseManager.getFactoryId())?.trim() ?? '';
       if (factoryId.isEmpty) {
         debugPrint(
-          '⚠️ [ImageSync] Local factory_id is missing; copied images were left unregistered',
+          '⚠️ [ImageSync] Local factory_id is missing; selected images were left unregistered',
         );
         return;
       }
@@ -557,57 +555,18 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
               '';
       if (committedFactoryId.isNotEmpty && committedFactoryId != factoryId) {
         debugPrint(
-          '⚠️ [ImageSync] Local factory_id conflicts with the committed record; copied images were left unregistered',
+          '⚠️ [ImageSync] Local factory_id conflicts with the committed record; selected images were left unregistered',
         );
         return;
       }
 
-      final appDir = await getApplicationDocumentsDirectory();
-      final appImagesDir = p.normalize(p.join(appDir.path, 'app_images'));
-      final appImagesPrefix = p
-          .normalize(p.absolute(appImagesDir))
-          .replaceAll('\\', '/')
-          .toLowerCase();
       final service = ImageSyncService();
-
-      for (final permanentPath in newlyCopiedImagePaths) {
-        try {
-          final normalizedPath =
-              p.normalize(p.absolute(permanentPath)).replaceAll('\\', '/');
-          final lowerPath = normalizedPath.toLowerCase();
-          if (lowerPath != appImagesPrefix &&
-              !lowerPath.startsWith('$appImagesPrefix/')) {
-            debugPrint(
-              '⚠️ [ImageSync] Path is outside app_images; skipped: $permanentPath',
-            );
-            continue;
-          }
-
-          final file = File(normalizedPath);
-          if (!await file.exists()) {
-            debugPrint(
-              '⚠️ [ImageSync] Copied file no longer exists; skipped: $permanentPath',
-            );
-            continue;
-          }
-
-          final extension = p.extension(normalizedPath);
-          final metadata = ImageSyncMetadata.create(
-            factoryId: factoryId,
-            recordSyncId: recordSyncId,
-            recordType: 'customers',
-            localOriginalPath: normalizedPath,
-            format:
-                extension.isEmpty ? null : extension.substring(1).toLowerCase(),
-            bytes: await file.length(),
-          );
-          await service.register(metadata);
-        } catch (e) {
-          debugPrint(
-            '❌ [ImageSync] Isolated registration failure for $permanentPath: $e',
-          );
-        }
-      }
+      await service.registerSelectedLocalImages(
+        localImagePaths: selectedLocalImagePaths,
+        factoryId: factoryId,
+        recordSyncId: recordSyncId,
+        recordType: 'customers',
+      );
     } catch (e) {
       debugPrint(
         '❌ [ImageSync] Post-save registration setup failed: $e',

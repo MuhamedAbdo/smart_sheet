@@ -6,10 +6,12 @@ import 'package:path/path.dart' as p;
 class EditedImageSelection {
   final List<String> imagePaths;
   final List<String> newlyCopiedImagePaths;
+  final List<String> selectedLocalImagePaths;
 
   const EditedImageSelection({
     required this.imagePaths,
     required this.newlyCopiedImagePaths,
+    required this.selectedLocalImagePaths,
   });
 }
 
@@ -28,10 +30,13 @@ Future<EditedImageSelection> buildEditedImageSelection({
 }) async {
   final imagePaths = <String>[];
   final newlyCopiedImagePaths = <String>[];
+  final selectedLocalImagePaths = <String>[];
   final seenReferences = <String>{};
 
   for (final image in selectedImages) {
-    if (image is String && image.startsWith('http')) {
+    final remoteScheme =
+        image is String ? Uri.tryParse(image)?.scheme.toLowerCase() : null;
+    if (remoteScheme == 'http' || remoteScheme == 'https') {
       if (seenReferences.add('remote:$image')) {
         imagePaths.add(image);
       }
@@ -58,6 +63,7 @@ Future<EditedImageSelection> buildEditedImageSelection({
     final existingReference = existingReferencesByLocalPath[pathKey];
     if (existingReference != null) {
       imagePaths.add(existingReference);
+      selectedLocalImagePaths.add(localPath);
       continue;
     }
 
@@ -68,6 +74,7 @@ Future<EditedImageSelection> buildEditedImageSelection({
       final permanentPath = await copyNewImage(file);
       imagePaths.add(permanentPath);
       newlyCopiedImagePaths.add(permanentPath);
+      selectedLocalImagePaths.add(permanentPath);
     } catch (error, stackTrace) {
       onImageError(error, stackTrace);
     }
@@ -76,6 +83,7 @@ Future<EditedImageSelection> buildEditedImageSelection({
   return EditedImageSelection(
     imagePaths: imagePaths,
     newlyCopiedImagePaths: newlyCopiedImagePaths,
+    selectedLocalImagePaths: selectedLocalImagePaths,
   );
 }
 

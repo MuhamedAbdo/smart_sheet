@@ -1,19 +1,33 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:hive/hive.dart';
+import 'package:path/path.dart' as p;
 import 'package:smart_sheet/models/image_sync_metadata.dart';
 import 'package:smart_sheet/services/image_sync_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   late Directory tempDir;
 
   setUp(() async {
     tempDir = await Directory.systemTemp.createTemp('smart_sheet_image_sync');
     Hive.init(tempDir.path);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (methodCall) async => p.join(tempDir.path, 'application-documents'),
+    );
   });
 
   tearDown(() async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      null,
+    );
     await Hive.close();
     if (await tempDir.exists()) {
       await tempDir.delete(recursive: true);
@@ -24,6 +38,23 @@ void main() {
     final file = File('${tempDir.path}${Platform.pathSeparator}test.jpg');
     await file.writeAsBytes([1, 2, 3, 4]);
     return file;
+  }
+
+  Future<File> createImageAt(String relativePath) async {
+    final file = File(p.join(tempDir.path, relativePath));
+    await file.parent.create(recursive: true);
+    await file.writeAsBytes([1, 2, 3, 4]);
+    return file;
+  }
+
+  Future<int> registerSelectedImage(File file) async {
+    await ImageSyncService().registerSelectedLocalImages(
+      localImagePaths: [file.path],
+      factoryId: 'factory-1',
+      recordSyncId: 'record-1',
+      recordType: 'customers',
+    );
+    return (await Hive.openBox<dynamic>(ImageSyncService.boxName)).length;
   }
 
   ImageSyncMetadata createMetadata(File file) {
@@ -124,6 +155,35 @@ void main() {
   });
 
   group('ImageSyncService', () {
+    test('registers an existing image inside app_images', () async {
+      final file =
+          await createImageAt('application-documents/app_images/saved.jpg');
+
+      expect(await registerSelectedImage(file), 1);
+    });
+
+    test('registers an existing legacy image inside images', () async {
+      final file =
+          await createImageAt('application-documents/images/legacy.jpg');
+
+      expect(await registerSelectedImage(file), 1);
+    });
+
+    test('rejects an existing image outside managed directories', () async {
+      final file = await createImageAt('outside/saved.jpg');
+
+      expect(await registerSelectedImage(file), 0);
+    });
+
+    test('rejects an existing image in a similarly prefixed directory',
+        () async {
+      final file = await createImageAt(
+        'application-documents/app_images_backup/saved.jpg',
+      );
+
+      expect(await registerSelectedImage(file), 0);
+    });
+
     test('registers local metadata successfully', () async {
       final file = await createImageFile();
       final metadata = createMetadata(file);
@@ -179,6 +239,40 @@ void main() {
       expect(await service.register(duplicate), isFalse);
       expect(box.get('existing-id'), {'value': 'keep-me'});
       expect(box.get(original.imageId), original.toMap());
+    });
+
+    test('deduplicates the same path only within the same association',
+        () async {
+      final file = await createImageFile();
+      final first = createMetadata(file);
+      final sameAssociation = createMetadataWithId(
+        file,
+        imageId: 'different-image-id',
+        factoryId: 'factory-1',
+        recordSyncId: 'record-1',
+      );
+      final differentRecord = createMetadataWithId(
+        file,
+        imageId: 'another-image-id',
+        factoryId: 'factory-1',
+        recordSyncId: 'record-2',
+      );
+      final service = ImageSyncService();
+
+      expect(await service.register(first), isTrue);
+      expect(await service.register(sameAssociation), isFalse);
+      expect(await service.register(differentRecord), isTrue);
+
+      final box = await Hive.openBox<dynamic>(ImageSyncService.boxName);
+      expect(box.length, 2);
+      expect(
+        box.values
+            .map((value) =>
+                ImageSyncMetadata.fromMap(Map<Object?, Object?>.from(value))
+                    .recordSyncId)
+            .toSet(),
+        {'record-1', 'record-2'},
+      );
     });
 
     test('registration does not modify business records or delete image files',

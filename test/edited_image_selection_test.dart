@@ -74,6 +74,7 @@ void main() {
 
     expect(result.imagePaths, [imageB.path]);
     expect(result.newlyCopiedImagePaths, isEmpty);
+    expect(result.selectedLocalImagePaths, [imageB.path]);
   });
 
   test('preserves a legacy reference when its physical file is missing',
@@ -89,6 +90,7 @@ void main() {
 
     expect(result.imagePaths, ['missing.jpg']);
     expect(result.newlyCopiedImagePaths, isEmpty);
+    expect(result.selectedLocalImagePaths, [missingImagePath]);
     expect(await File(missingImagePath).exists(), isFalse);
   });
 
@@ -144,6 +146,10 @@ void main() {
       p.join(tempDir.path, 'app_images', 'copy_1.jpg'),
     ]);
     expect(result.newlyCopiedImagePaths, [result.imagePaths.last]);
+    expect(result.selectedLocalImagePaths, [
+      existingImage.path,
+      result.imagePaths.last,
+    ]);
     expect(await File(result.imagePaths.last).exists(), isTrue);
   });
 
@@ -156,6 +162,7 @@ void main() {
     );
 
     expect(result.imagePaths, isEmpty);
+    expect(result.selectedLocalImagePaths, isEmpty);
     expect(await removedImage.exists(), isTrue);
   });
 
@@ -169,6 +176,7 @@ void main() {
 
     expect(result.imagePaths, [image.path]);
     expect(result.newlyCopiedImagePaths, isEmpty);
+    expect(result.selectedLocalImagePaths, [image.path]);
   });
 
   test('preserves a selected relative legacy filename', () async {
@@ -241,5 +249,125 @@ void main() {
 
     expect(businessBox.get('record-key'), {'sync_id': 'record-1'});
     expect(await ImageSyncService().getMetadata(metadata.imageId), isNull);
+  });
+
+  test('registers retained and newly copied selected images after commit',
+      () async {
+    final businessBox = await Hive.openBox<dynamic>('savedSheetSizes');
+    final retainedImage = await createImage('retained.jpg');
+    final newImage = await createImage('new.jpg');
+    final selection = await select(
+      [retainedImage, newImage],
+      existing: existingReferences([retainedImage]),
+    );
+
+    await businessBox.put('record-key', {
+      'sync_id': 'record-1',
+      'imagePaths': selection.imagePaths,
+    });
+    await registerImagesAfterCommit(
+      () => ImageSyncService().registerSelectedLocalImages(
+        localImagePaths: selection.selectedLocalImagePaths,
+        factoryId: 'factory-1',
+        recordSyncId: 'record-1',
+        recordType: 'customers',
+      ),
+    );
+
+    expect(
+      businessBox.get('record-key')['imagePaths'],
+      selection.imagePaths,
+    );
+    final imageBox = await Hive.openBox<dynamic>(ImageSyncService.boxName);
+    expect(imageBox.values, hasLength(2));
+    expect(
+      imageBox.values.map(
+        (value) => ImageSyncMetadata.fromMap(
+          Map<Object?, Object?>.from(value as Map),
+        ).localOriginalPath,
+      ),
+      containsAll([
+        p.normalize(p.absolute(retainedImage.path)),
+        p.normalize(p.absolute(selection.newlyCopiedImagePaths.single)),
+      ]),
+    );
+  });
+
+  test('excludes removed images, remote URLs, and missing retained files',
+      () async {
+    final retainedImage = await createImage('retained.jpg');
+    final removedImage = await createImage('removed.jpg');
+    final missingImagePath = p.join(tempDir.path, 'images', 'missing.jpg');
+    const remoteUrl = 'https://example.test/remote.jpg';
+
+    final selection = await select(
+      [retainedImage, 'missing.jpg', remoteUrl],
+      existing: {
+        ...existingReferences([retainedImage, removedImage]),
+        localImagePathKey(missingImagePath): 'missing.jpg',
+      },
+    );
+    await registerImagesAfterCommit(
+      () => ImageSyncService().registerSelectedLocalImages(
+        localImagePaths: selection.selectedLocalImagePaths,
+        factoryId: 'factory-1',
+        recordSyncId: 'record-1',
+        recordType: 'customers',
+      ),
+    );
+
+    final imageBox = await Hive.openBox<dynamic>(ImageSyncService.boxName);
+    expect(imageBox.values, hasLength(1));
+    final metadata = ImageSyncMetadata.fromMap(
+      Map<Object?, Object?>.from(imageBox.values.single as Map),
+    );
+    expect(metadata.localOriginalPath,
+        p.normalize(p.absolute(retainedImage.path)));
+    expect(
+        selection.imagePaths, [retainedImage.path, 'missing.jpg', remoteUrl]);
+    expect(selection.selectedLocalImagePaths, [
+      retainedImage.path,
+      missingImagePath,
+    ]);
+  });
+
+  test('repeated retained-image saves deduplicate per record association',
+      () async {
+    final image = await createImage('retained.jpg');
+    final service = ImageSyncService();
+
+    for (var save = 0; save < 2; save++) {
+      final businessBox = await Hive.openBox<dynamic>('savedSheetSizes');
+      await businessBox.put('record-key', {
+        'sync_id': 'record-1',
+        'imagePaths': [image.path],
+      });
+      await registerImagesAfterCommit(
+        () => service.registerSelectedLocalImages(
+          localImagePaths: [image.path],
+          factoryId: 'factory-1',
+          recordSyncId: 'record-1',
+          recordType: 'customers',
+        ),
+      );
+    }
+
+    await service.registerSelectedLocalImages(
+      localImagePaths: [image.path],
+      factoryId: 'factory-1',
+      recordSyncId: 'record-2',
+      recordType: 'customers',
+    );
+
+    final imageBox = await Hive.openBox<dynamic>(ImageSyncService.boxName);
+    expect(imageBox.values, hasLength(2));
+    expect(
+      imageBox.values.map(
+        (value) => ImageSyncMetadata.fromMap(
+          Map<Object?, Object?>.from(value as Map),
+        ).recordSyncId,
+      ),
+      containsAll(['record-1', 'record-2']),
+    );
   });
 }
