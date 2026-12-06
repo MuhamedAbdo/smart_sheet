@@ -262,6 +262,7 @@ mixin CustomerSync on SyncServiceBase {
               r['productState']?.toString() ??
               'مطبوع',
           'notes': r['notes']?.toString() ?? '',
+          'image_paths': r['image_paths'] ?? r['imagePaths'] ?? [],
         };
 
         // الحذف القاطع لمفتاح id من جميع الخرائط بدون أي شروط (Unconditional Remove)
@@ -612,8 +613,30 @@ mixin CustomerSync on SyncServiceBase {
             record['sync_id']?.toString();
         final remoteId =
             payload.oldRecord['id']?.toString() ?? record['id']?.toString();
+
+        // ── حذف صور Cloudinary للسجل المحذوف قبل الحذف المحلي ──
+        final oldImages = payload.oldRecord['image_paths'];
+        if (oldImages is List && myFactoryId.isNotEmpty && syncId != null) {
+          for (final rawPath in oldImages) {
+            if (rawPath is String && rawPath.startsWith('http')) {
+              try {
+                await ImageSyncService().cancelImage(
+                  factoryId: myFactoryId,
+                  recordSyncId: syncId,
+                  imageReference: rawPath,
+                );
+              } catch (e) {
+                // لا نعيق حذف السجل المحلي إذا فشل حذف صورة من Cloudinary
+                debugPrint(
+                  '⚠️ [CustomerSync] فشل حذف صورة من Cloudinary للسجل $syncId: $e',
+                );
+              }
+            }
+          }
+        }
+
         debugPrint(
-            '🗑️ [customers] وصل طلب حذف: $clientName (sync_id=$syncId, id=$remoteId)');
+          '🗑️ [customers] وصل طلب حذف: $clientName (sync_id=$syncId, id=$remoteId)');
         final deleted = await _deleteFromBoxByAnyId(box,
             syncId: syncId, remoteId: remoteId);
         if (!deleted && isClientRecord && clientName.isNotEmpty) {

@@ -41,28 +41,37 @@ async function signCloudinaryParameters(
 
 // Derives the Cloudinary public_id (folder + UUID, no extension) that a stored
 // customer image URL points to, but only when the URL is a Smart Sheet asset
-// inside the authenticated factory folder. Returns null otherwise.
+// inside the authenticated factory folder. Supports both the new
+// assets/folders/home/smart_sheet/<factoryId>/<UUID>.webp format and the
+// legacy smart_sheet/<factoryId>/<...> format. Returns null otherwise.
 function publicIdFromCustomerUrl(
   value: unknown,
-  expectedFolder: string,
+  expectedFactoryId: string,
 ): string | null {
   if (typeof value !== 'string') return null
   const clean = value.split('?')[0].split('#')[0]
-  const match = clean.match(
-    /^https:\/\/res\.cloudinary\.com\/f0yihpiy\/image\/upload\/(?:v[0-9]+\/)?(.+)$/,
+  // Try new format first: assets/folders/home/smart_sheet/<factoryId>/<UUID>.webp
+  const newMatch = clean.match(
+    /^https:\/\/res\.cloudinary\.com\/f0yihpiy\/image\/upload\/(?:v[0-9]+\/)?assets\/folders\/home\/smart_sheet\/([^/]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.webp$/i,
   )
-  if (!match) return null
-  const urlPath = match[1]
-  if (!urlPath.startsWith(expectedFolder)) return null
-  const fileName = urlPath.slice(expectedFolder.length)
-  if (
-    !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.webp$/.test(
-      fileName,
-    )
-  ) {
-    return null
+  if (newMatch) {
+    if (newMatch[1] !== expectedFactoryId) return null
+    return `assets/folders/home/smart_sheet/${newMatch[1]}/${newMatch[2]}`
   }
-  return `${expectedFolder}${fileName.slice(0, fileName.length - 5)}`
+  // Try legacy format: smart_sheet/<factoryId>/<rest>.<ext>
+  const legacyMatch = clean.match(
+    /^https:\/\/res\.cloudinary\.com\/f0yihpiy\/image\/upload\/(?:v[0-9]+\/)?smart_sheet\/([^/]+)\/(.+)$/i,
+  )
+  if (!legacyMatch) return null
+  const legacyFactoryId = legacyMatch[1]
+  if (legacyFactoryId !== expectedFactoryId) return null
+  const rest = legacyMatch[2]
+  const lastSlash = rest.lastIndexOf('/')
+  const fileName = lastSlash === -1 ? rest : rest.slice(lastSlash + 1)
+  if (!/\.webp$/i.test(fileName)) return null
+  const nameWithoutExt = fileName.slice(0, fileName.length - 5)
+  const prefix = lastSlash === -1 ? '' : rest.slice(0, lastSlash + 1)
+  return `smart_sheet/${legacyFactoryId}/${prefix}${nameWithoutExt}`
 }
 
 serve(async (request: Request) => {
@@ -94,15 +103,18 @@ serve(async (request: Request) => {
   if (!syncId || syncId.length > 200) {
     return jsonResponse({ error: 'A valid customer sync ID is required' }, 400)
   }
-  // The full public ID must be folder/UUID with no extension. The concrete
-  // factory folder is validated below against the authenticated profile.
+  // The full public ID must be folder/UUID (new format) or
+  // smart_sheet/<factoryId>/<rest> (legacy format), with no extension.
   if (
     !publicId ||
     publicId.length > 512 ||
-    !/^assets\/folders\/home\/smart_sheet\/[^/]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
-      publicId,
-    ) ||
-    publicId.endsWith('.webp')
+    publicId.endsWith('.webp') ||
+    !(
+      /^assets\/folders\/home\/smart_sheet\/[^/]+\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+        publicId,
+      ) ||
+      /^smart_sheet\/[^/]+\/.+$/.test(publicId)
+    )
   ) {
     return jsonResponse({ error: 'A valid Cloudinary public ID is required' }, 400)
   }
@@ -145,8 +157,13 @@ serve(async (request: Request) => {
       return jsonResponse({ error: 'Invalid factory association' }, 403)
     }
 
-    const expectedFolder = `assets/folders/home/smart_sheet/${factoryId}/`
-    if (!publicId.startsWith(expectedFolder)) {
+    // Validate the public ID belongs to the authenticated factory (new or legacy format).
+    const newExpectedFolder = `assets/folders/home/smart_sheet/${factoryId}/`
+    const legacyPrefix = `smart_sheet/${factoryId}/`
+    if (
+      !publicId.startsWith(newExpectedFolder) &&
+      !publicId.startsWith(legacyPrefix)
+    ) {
       return jsonResponse({ error: 'Public ID is outside the factory folder' }, 403)
     }
 
@@ -186,7 +203,7 @@ serve(async (request: Request) => {
         ? record.image_paths
         : []
       for (const path of paths) {
-        if (publicIdFromCustomerUrl(path, expectedFolder) === publicId) {
+        if (publicIdFromCustomerUrl(path, factoryId) === publicId) {
           return jsonResponse(
             { error: 'Image is still referenced by a customer record' },
             409,

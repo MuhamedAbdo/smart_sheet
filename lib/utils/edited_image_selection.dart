@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 class EditedImageSelection {
   final List<String> imagePaths;
@@ -70,6 +71,17 @@ Future<EditedImageSelection> buildEditedImageSelection({
     try {
       final file = File(localPath);
       if (!await file.exists()) continue;
+
+      // إذا كانت الصورة موجودة بالفعل في المجلد الدائم، لا نعيد نسخها بـ UUID جديد.
+      final appDir = await getApplicationDocumentsDirectory();
+      final imageDirPath = p.join(appDir.path, 'app_images');
+      final normalizedSource = p.normalize(p.absolute(localPath));
+      if (normalizedSource.startsWith(p.normalize(imageDirPath))) {
+        imagePaths.add(localPath);
+        newlyCopiedImagePaths.add(localPath);
+        selectedLocalImagePaths.add(localPath);
+        continue;
+      }
 
       final permanentPath = await copyNewImage(file);
       imagePaths.add(permanentPath);

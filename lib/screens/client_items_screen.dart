@@ -17,6 +17,8 @@ import 'package:smart_sheet/widgets/saved_size_search_bar.dart';
 import 'package:smart_sheet/widgets/production_report_form.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/services/sync_service.dart';
+import 'package:smart_sheet/services/image_sync_service.dart';
+import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/utils/auth_helper.dart';
 import 'package:smart_sheet/models/worker_model.dart';
@@ -615,6 +617,28 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
     // استخراج sync_id قبل الحذف لاستخدامه في المزامنة السحابية
     final syncId = backupRecord['sync_id']?.toString() ?? key.toString();
     final messenger = ScaffoldMessenger.of(context);
+
+    // ── حذف الصور من Cloudinary قبل حذف السجل المحلي/sحابة ──
+    final factoryId = await SupabaseManager.getFactoryId() ?? '';
+    if (factoryId.isNotEmpty && imagePaths is List) {
+      for (final rawPath in imagePaths) {
+        if (rawPath is String && rawPath.startsWith('http')) {
+          try {
+            await ImageSyncService().cancelImage(
+              factoryId: factoryId,
+              recordSyncId: syncId,
+              imageReference: rawPath,
+            );
+          } catch (e) {
+            // لا نعيق حذف السجل إذا فشل حذف صورة من Cloudinary
+            debugPrint(
+              '⚠️ [ClientItems] فشل حذف صورة من Cloudinary للصنف $syncId: $e',
+            );
+          }
+        }
+      }
+    }
+
     await box.delete(key);
 
     // تفريغ صور الصنف من الكاش المحلي (للموبايل والديسكتوب)

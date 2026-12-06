@@ -690,6 +690,12 @@ class ImageSyncService {
   }
 
   String? _publicIdFromCloudinaryUrl(String value, String factoryId) {
+    final newFormat = _publicIdFromNewCloudinaryUrl(value, factoryId);
+    if (newFormat != null) return newFormat;
+    return _publicIdFromOldCloudinaryUrl(value, factoryId);
+  }
+
+  String? _publicIdFromNewCloudinaryUrl(String value, String factoryId) {
     final uri = Uri.tryParse(value);
     if (uri == null) return null;
     final segments = uri.pathSegments;
@@ -698,6 +704,35 @@ class ImageSyncService {
     return _isExpectedCloudinaryUrl(value, factoryId, publicId)
         ? publicId
         : null;
+  }
+
+  /// يستخرج public_id من روابط التنسيق القديم:
+  /// https://res.cloudinary.com/f0yihpiy/image/upload/(vN/)?smart_sheet/<factoryId>/<rest>
+  String? _publicIdFromOldCloudinaryUrl(String value, String factoryId) {
+    final uri = Uri.tryParse(value);
+    if (uri == null) return null;
+    final segments = uri.pathSegments;
+    if (segments.length < 6) return null;
+    if (segments[0] != _cloudinaryName ||
+        segments[1] != 'image' ||
+        segments[2] != 'upload') {
+      return null;
+    }
+    var idx = 3;
+    if (RegExp(r'^v[0-9]+$').hasMatch(segments[idx])) idx++;
+    if (segments[idx] != 'smart_sheet') return null;
+    idx++;
+    if (idx >= segments.length || segments[idx] != factoryId) return null;
+    idx++;
+    if (idx >= segments.length) return null;
+    final restParts = segments.sublist(idx);
+    final last = restParts.last;
+    if (!last.toLowerCase().endsWith('.webp')) return null;
+    final publicIdWithoutExt = last.substring(0, last.length - 5);
+    final prefix = restParts.length > 1
+        ? '${restParts.sublist(0, restParts.length - 1).join('/')}/'
+        : '';
+    return 'smart_sheet/$factoryId/$prefix$publicIdWithoutExt';
   }
 
   static Future<Map<String, dynamic>> _requestSignature(
@@ -735,9 +770,17 @@ class ImageSyncService {
     String syncId,
     String publicId,
   ) async {
+    debugPrint(
+      '[ImageSync][RPC-INVOKE] cancel_customer_image_url request: '
+      'syncId=$syncId, publicId=$publicId',
+    );
     await Supabase.instance.client.rpc(
       'cancel_customer_image_url',
       params: {'p_sync_id': syncId, 'p_public_id': publicId},
+    );
+    debugPrint(
+      '[ImageSync][RPC-RESPONSE] cancel_customer_image_url completed: '
+      'syncId=$syncId, publicId=$publicId',
     );
   }
 
@@ -745,11 +788,20 @@ class ImageSyncService {
     String syncId,
     String cloudinaryPublicId,
   ) async {
+    debugPrint(
+      '[ImageSync][EDGE-FUNCTION-INVOKE] cloudinary-delete-image request: '
+      'syncId=$syncId, publicId=$cloudinaryPublicId',
+    );
     final response = await Supabase.instance.client.functions.invoke(
       'cloudinary-delete-image',
       body: {'syncId': syncId, 'publicId': cloudinaryPublicId},
     );
     final status = response.status;
+    debugPrint(
+      '[ImageSync][EDGE-FUNCTION-RESPONSE] cloudinary-delete-image: '
+      'syncId=$syncId, publicId=$cloudinaryPublicId, status=$status, '
+      'data=$response.data',
+    );
     if (status < 200 || status >= 300) {
       throw StateError(
         'Cloudinary image deletion failed with status $status',
@@ -765,6 +817,10 @@ class ImageSyncService {
     final normalizedFactoryId = factoryId.trim();
     final normalizedSyncId = recordSyncId.trim();
     final normalizedReference = imageReference.trim();
+    debugPrint(
+      '[ImageSync][CANCEL] cancelImage start: factoryId=$normalizedFactoryId, '
+      'recordSyncId=$normalizedSyncId, imageReference=$normalizedReference',
+    );
     if (normalizedFactoryId.isEmpty ||
         normalizedSyncId.isEmpty ||
         normalizedReference.isEmpty) {
@@ -774,6 +830,9 @@ class ImageSyncService {
     final publicId = _publicIdFromCloudinaryUrl(
       normalizedReference,
       normalizedFactoryId,
+    );
+    debugPrint(
+      '[ImageSync][CANCEL] extracted publicId=$publicId from reference=$normalizedReference',
     );
     final referencePathIdentity = _localPathIdentity(normalizedReference);
     final box = await _openBox();
@@ -802,8 +861,16 @@ class ImageSyncService {
         debugPrint('[ImageSync] Skipping invalid stored metadata: $error');
       }
     }
+    debugPrint(
+      '[ImageSync][CANCEL] found ${matches.length} matching metadata records '
+      'for factoryId=$normalizedFactoryId, recordSyncId=$normalizedSyncId',
+    );
 
     if (matches.isEmpty && publicId != null) {
+      debugPrint(
+        '[ImageSync][CANCEL] no matches found; creating new cancelled record '
+        'with publicId=$publicId',
+      );
       final cancelled = await _serializeMetadataWrite(() async {
         for (final value in box.values) {
           if (value is! Map) continue;
@@ -840,6 +907,12 @@ class ImageSyncService {
 
     try {
       for (final metadata in matches) {
+        debugPrint(
+          '[ImageSync][CANCEL] processing metadata imageId=${metadata.imageId}, '
+          'status=${metadata.status}, publicId=${metadata.publicId}, '
+          'cancellationSynced=${metadata.cancellationSynced}, '
+          'cloudinaryDeletionSynced=${metadata.cloudinaryDeletionSynced}',
+        );
         await _updateStoredMetadata(
           metadata.imageId,
           {
@@ -851,9 +924,17 @@ class ImageSyncService {
           },
         );
         await _syncPendingCancellation(metadata.imageId);
+        debugPrint(
+          '[ImageSync][CANCEL] _syncPendingCancellation completed for '
+          'imageId=${metadata.imageId}',
+        );
       }
     } finally {
       await _refreshRetryTimerSafely();
+      debugPrint(
+        '[ImageSync][CANCEL] cancelImage finished: factoryId=$normalizedFactoryId, '
+        'recordSyncId=$normalizedSyncId',
+      );
     }
   }
 
@@ -862,8 +943,32 @@ class ImageSyncService {
     if (metadata == null) {
       throw StateError('No registered image metadata found for $imageId');
     }
-    if (metadata.status != ImageSyncMetadata.cancelledStatus ||
-        metadata.publicId == null) {
+    debugPrint(
+      '[ImageSync][CANCELLATION] _syncPendingCancellation start: imageId=$imageId, '
+      'status=${metadata.status}, publicId=${metadata.publicId}, '
+      'secureUrl=${metadata.secureUrl}, cancellationSynced=${metadata.cancellationSynced}, '
+      'cloudinaryDeletionSynced=${metadata.cloudinaryDeletionSynced}',
+    );
+    if (metadata.status != ImageSyncMetadata.cancelledStatus) {
+      debugPrint(
+        '[ImageSync][CANCELLATION] status is not cancelled; returning early.',
+      );
+      return metadata;
+    }
+
+    final effectivePublicId = metadata.publicId ??
+        (metadata.secureUrl != null
+            ? _publicIdFromCloudinaryUrl(
+                metadata.secureUrl!, metadata.factoryId)
+            : null);
+    debugPrint(
+      '[ImageSync][CANCELLATION] effectivePublicId=$effectivePublicId for imageId=$imageId',
+    );
+    if (effectivePublicId == null) {
+      debugPrint(
+        '[ImageSync][CANCELLATION] no effectivePublicId; cannot cancel, '
+        'returning early for imageId=$imageId.',
+      );
       return metadata;
     }
 
@@ -871,9 +976,17 @@ class ImageSyncService {
       try {
         final folder = metadata.cloudinaryFolder ??
             'assets/folders/home/smart_sheet/${metadata.factoryId}';
+        debugPrint(
+          '[ImageSync][RPC] calling cancel_customer_image_url: '
+          'recordSyncId=${metadata.recordSyncId}, publicId=$effectivePublicId',
+        );
         await _customerImageUrlCanceller(
           metadata.recordSyncId,
-          '$folder/${metadata.publicId}',
+          '$folder/$effectivePublicId',
+        );
+        debugPrint(
+          '[ImageSync][RPC] cancel_customer_image_url SUCCEEDED: '
+          'recordSyncId=${metadata.recordSyncId}, publicId=$effectivePublicId',
         );
         await _updateStoredMetadata(imageId, {
           'status': ImageSyncMetadata.cancelledStatus,
@@ -883,6 +996,11 @@ class ImageSyncService {
           'lastError': null,
         });
       } catch (error) {
+        debugPrint(
+          '[ImageSync][RPC] cancel_customer_image_url FAILED: '
+          'recordSyncId=${metadata.recordSyncId}, publicId=$effectivePublicId, '
+          'error=$error',
+        );
         final latest = await getMetadata(imageId);
         if (latest == null) rethrow;
         if (latest.cancellationSynced) {
@@ -906,6 +1024,11 @@ class ImageSyncService {
           rethrow;
         }
       }
+    } else {
+      debugPrint(
+        '[ImageSync][CANCELLATION] cancellationSynced already true; skipping '
+        'RPC for imageId=$imageId.',
+      );
     }
 
     // Cloudinary asset deletion is attempted only after the Supabase
@@ -922,19 +1045,58 @@ class ImageSyncService {
   /// propagate to the caller.
   Future<void> _syncPendingCloudinaryDeletion(String imageId) async {
     final metadata = await getMetadata(imageId);
-    if (metadata == null) return;
+    if (metadata == null) {
+      debugPrint(
+        '[ImageSync][CLOUDINARY-DELETE] metadata not found for imageId=$imageId',
+      );
+      return;
+    }
+    debugPrint(
+      '[ImageSync][CLOUDINARY-DELETE] start: imageId=$imageId, '
+      'status=${metadata.status}, publicId=${metadata.publicId}, '
+      'secureUrl=${metadata.secureUrl}, cancellationSynced=${metadata.cancellationSynced}, '
+      'cloudinaryDeletionSynced=${metadata.cloudinaryDeletionSynced}',
+    );
     if (metadata.status != ImageSyncMetadata.cancelledStatus ||
-        metadata.publicId == null ||
         !metadata.cancellationSynced ||
         metadata.cloudinaryDeletionSynced) {
+      debugPrint(
+        '[ImageSync][CLOUDINARY-DELETE] skipping: status=${metadata.status}, '
+        'cancellationSynced=${metadata.cancellationSynced}, '
+        'cloudinaryDeletionSynced=${metadata.cloudinaryDeletionSynced}',
+      );
+      return;
+    }
+
+    final effectivePublicId = metadata.publicId ??
+        (metadata.secureUrl != null
+            ? _publicIdFromCloudinaryUrl(
+                metadata.secureUrl!, metadata.factoryId)
+            : null);
+    debugPrint(
+      '[ImageSync][CLOUDINARY-DELETE] effectivePublicId=$effectivePublicId for imageId=$imageId',
+    );
+    if (effectivePublicId == null) {
+      debugPrint(
+        '[ImageSync][CLOUDINARY-DELETE] no effectivePublicId; cannot delete, '
+        'returning early for imageId=$imageId.',
+      );
       return;
     }
 
     final folder = metadata.cloudinaryFolder ??
         'assets/folders/home/smart_sheet/${metadata.factoryId}';
-    final cloudinaryPublicId = '$folder/${metadata.publicId}';
+    final cloudinaryPublicId = '$folder/$effectivePublicId';
+    debugPrint(
+      '[ImageSync][EDGE-FUNCTION] calling cloudinary-delete-image: '
+      'recordSyncId=${metadata.recordSyncId}, publicId=$cloudinaryPublicId',
+    );
     try {
       await _cloudinaryImageDeleter(metadata.recordSyncId, cloudinaryPublicId);
+      debugPrint(
+        '[ImageSync][EDGE-FUNCTION] cloudinary-delete-image SUCCEEDED: '
+        'recordSyncId=${metadata.recordSyncId}, publicId=$cloudinaryPublicId',
+      );
       await _updateStoredMetadata(imageId, {
         'cloudinaryDeletionSynced': true,
         'cloudinaryDeletionRetryCount': 0,
@@ -942,6 +1104,11 @@ class ImageSyncService {
         'cloudinaryDeletionLastError': null,
       });
     } catch (error) {
+      debugPrint(
+        '[ImageSync][EDGE-FUNCTION] cloudinary-delete-image FAILED: '
+        'recordSyncId=${metadata.recordSyncId}, publicId=$cloudinaryPublicId, '
+        'error=$error',
+      );
       final latest = await getMetadata(imageId);
       if (latest == null || latest.cloudinaryDeletionSynced) return;
       final retryCount = latest.cloudinaryDeletionRetryCount + 1;
@@ -1335,7 +1502,7 @@ class ImageSyncService {
               _localPathIdentity(registered.localOriginalPath) ==
                   localPathIdentity) {
             if (registered.status == ImageSyncMetadata.cancelledStatus) {
-              continue;
+              return false;
             }
             debugPrint(
               '[ImageSync] Duplicate association skipped for '

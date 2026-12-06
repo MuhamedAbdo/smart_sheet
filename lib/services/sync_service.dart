@@ -43,13 +43,12 @@ import 'package:smart_sheet/models/die_cutting_production_report.dart';
 import 'package:smart_sheet/models/day_schedule.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/services/server_time_service.dart';
+import 'package:smart_sheet/services/image_sync_service.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/services/kill_switch_service.dart';
 import 'package:smart_sheet/services/notification_navigation_service.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:uuid/uuid.dart';
-import 'package:smart_sheet/services/cloudinary_service.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 
 // 🔑 part files — جزء من نفس الـ library، ترى جميع التعريفات الـ private.

@@ -14,3 +14,8 @@ entrypoint = "./functions/create_factory_admin/index.ts"
 enabled = true
 verify_jwt = false
 entrypoint = "./functions/image-sync-signature/index.ts"
+
+[functions.cloudinary-delete-image]
+enabled = true
+verify_jwt = false
+entrypoint = "./functions/cloudinary-delete-image/index.ts"

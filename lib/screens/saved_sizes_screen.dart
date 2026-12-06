@@ -6,6 +6,8 @@ import 'package:smart_sheet/screens/add_sheet_size_screen.dart';
 import 'package:smart_sheet/widgets/saved_size_search_bar.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/services/sync_service.dart';
+import 'package:smart_sheet/services/image_sync_service.dart';
+import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
@@ -307,7 +309,37 @@ class _SavedSizesScreenState extends State<SavedSizesScreen> {
 
     if (keysToRemove.isEmpty) return;
 
-    final messenger = ScaffoldMessenger.of(context);
+    final factoryId = await SupabaseManager.getFactoryId() ?? '';
+
+    // ── حذف صور Cloudinary لجميع أصناف العميل قبل حذف السجلات ──
+    if (factoryId.isNotEmpty) {
+      for (final entry in backup) {
+        final record = entry.value;
+        if (record is! Map) continue;
+        final recordSyncId = record['sync_id']?.toString();
+        if (recordSyncId == null || recordSyncId.isEmpty) continue;
+        final recordImagePaths =
+            record['imagePaths'] ?? record['image_paths'];
+        if (recordImagePaths is! List) continue;
+        for (final rawPath in recordImagePaths) {
+          if (rawPath is String && rawPath.startsWith('http')) {
+            try {
+              await ImageSyncService().cancelImage(
+                factoryId: factoryId,
+                recordSyncId: recordSyncId,
+                imageReference: rawPath,
+              );
+            } catch (e) {
+              // لا نعيق حذف العميل إذا فشل حذف صورة من Cloudinary
+              debugPrint(
+                '⚠️ [SavedSizes] فشل حذف صورة من Cloudinary للسجل $recordSyncId: $e',
+              );
+            }
+          }
+        }
+      }
+    }
+
     await box.deleteAll(keysToRemove);
 
     // مزامنة الحذف سحابياً
@@ -317,6 +349,7 @@ class _SavedSizesScreenState extends State<SavedSizesScreen> {
     }
 
     if (mounted) {
+      final messenger = ScaffoldMessenger.of(context);
       messenger.clearSnackBars();
       UIUtils.showUndoSnackBar(
         context: context,

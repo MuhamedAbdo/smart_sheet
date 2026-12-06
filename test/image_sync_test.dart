@@ -1031,8 +1031,9 @@ void main() {
         },
         customerImageUrlCanceller: (_, __) async {
           cancelCount++;
-          if (cancelCount == 1)
+          if (cancelCount == 1) {
             throw StateError('temporary cancellation error');
+          }
         },
       );
 

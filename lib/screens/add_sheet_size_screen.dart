@@ -458,7 +458,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         for (final removedImage in pendingDeletions) {
           try {
             await _finalizeImageDeletion(removedImage);
-          } catch (error, stackTrace) {
+    } catch (error, stackTrace) {
             failedDeletions.add(removedImage);
             debugPrint(
               '[ImageSync] Could not finalize image deletion: $error\n$stackTrace',
@@ -609,26 +609,58 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         (widget.existingData?['sync_id'] ?? widget.existingData?['id'])
             ?.toString()
             .trim();
+    debugPrint(
+      '[ImageSync][DELETE] _finalizeImageDeletion start: syncId=$syncId, '
+      'removedImage=$removedImage',
+    );
     if (syncId == null || syncId.isEmpty) {
-      debugPrint('[ImageSync] Cannot cancel an image without a customer ID');
+      debugPrint(
+        '[ImageSync][DELETE] Cannot cancel an image without a customer ID; '
+        'skipping cloudinary deletion.',
+      );
       return;
     }
 
     final factoryId = (await SupabaseManager.getFactoryId())?.trim() ?? '';
+    debugPrint(
+      '[ImageSync][DELETE] factoryId=$factoryId',
+    );
     if (factoryId.isEmpty) {
+      debugPrint(
+        '[ImageSync][DELETE] Cannot cancel an image without a factory ID; '
+        'skipping cloudinary deletion.',
+      );
       throw StateError('Cannot cancel an image without a factory ID');
     }
 
     final imageReference =
         removedImage is File ? removedImage.path : removedImage.toString();
+    debugPrint(
+      '[ImageSync][DELETE] calling ImageSyncService.cancelImage: '
+      'factoryId=$factoryId, recordSyncId=$syncId, imageReference=$imageReference',
+    );
     try {
       await ImageSyncService().cancelImage(
         factoryId: factoryId,
         recordSyncId: syncId,
         imageReference: imageReference,
       );
+      debugPrint(
+        '[ImageSync][DELETE] ImageSyncService.cancelImage completed: '
+        'recordSyncId=$syncId, imageReference=$imageReference',
+      );
+    } catch (error, stackTrace) {
+      debugPrint(
+        '[ImageSync][DELETE] ImageSyncService.cancelImage FAILED: '
+        'recordSyncId=$syncId, imageReference=$imageReference, error=$error\n'
+        '$stackTrace',
+      );
+      rethrow;
     } finally {
       if (removedImage is String && removedImage.startsWith('http')) {
+        debugPrint(
+          '[ImageSync][DELETE] deleting cache for remote url: $removedImage',
+        );
         await CacheHelper.deleteImageCache(removedImage);
       }
     }
@@ -653,6 +685,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       'form_number': r['form_number'] ?? r['formNumber'],
       'number_of_boxes': r['number_of_boxes'] ??
           double.tryParse(r['numberOfBoxes']?.toString() ?? ''),
+      'image_paths': r['image_paths'] ?? r['imagePaths'] ?? [],
       'sheet_details': {
         'isOverFlap': r['isOverFlap'],
         'isFlap': r['isFlap'],
