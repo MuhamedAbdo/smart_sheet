@@ -65,6 +65,9 @@ app.*.symbols
 # Obfuscation related
 app.*.map.json
 
+# Supabase CLI
+supabase/.temp/
+
 # --- إضافات مخصصة لمشروعك ---
 
 # Local Images & User Data
