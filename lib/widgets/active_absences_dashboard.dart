@@ -118,6 +118,8 @@ class ActiveAbsencesDashboard extends StatelessWidget {
               worker.department != filterDepartment) {
             continue;
           }
+          // ✅ استبعاد العمال المنتهية خدمتهم تماماً من الجلسات الحية/الحركات النشطة
+          if (worker.isTerminated) continue;
           try {
             final activeAction = worker.actions.firstWhere(
               (a) => a.isActive,

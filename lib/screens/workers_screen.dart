@@ -12,11 +12,13 @@ import 'package:smart_sheet/services/sync_service.dart';
 class WorkersScreen extends StatelessWidget {
   final String departmentBoxName;
   final String departmentTitle;
+  final bool isTerminatedSection;
 
   const WorkersScreen({
     super.key,
     required this.departmentBoxName,
     required this.departmentTitle,
+    this.isTerminatedSection = false,
   });
 
   @override
@@ -93,12 +95,99 @@ class WorkersScreen extends StatelessWidget {
     // إغلاق الإجراءات المؤقتة القديمة في الخلفية
     Worker.autoCloseHourlyActionsGlobal();
 
+    // إذا كان قسم المنتهية خدمتهم، حصر الوصول على Admin / HR فقط
+    if (isTerminatedSection &&
+        !AuthHelper.currentUserCanManageTerminated(filterDept ?? '', 'canEditWorker')) {
+      return Scaffold(
+        appBar: AppBar(title: Text("🚫 $departmentTitle")),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(20.0),
+            child: Text(
+              "⛔ غير مسموح لك بالوصول إلى قسم المنتهية خدمتهم.\nهذا القسم محصور على مسؤول النظام (Admin) وإدارة الموارد البشرية (HR) فقط.",
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
-        title: Text("👷‍♂️ $departmentTitle - العمال"),
+        title: isTerminatedSection
+            ? FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text("🚫 $departmentTitle - المنتهية خدمتهم"),
+              )
+            : FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text("👷‍♂️ $departmentTitle - العمال"),
+              ),
         centerTitle: true,
+        leading: isTerminatedSection
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back),
+                tooltip: "العودة للعمال النشطين",
+                onPressed: () => Navigator.pop(context),
+              )
+            : null,
         actions: [
+          // زر الوصول لقسم المنتهية خدمتهم (للأقسام العادية فقط)
+          if (!isTerminatedSection)
+            ValueListenableBuilder<Box<Worker>>(
+              valueListenable: box.listenable(),
+              builder: (context, _, __) {
+                if (!AuthHelper.currentUserCanManageTerminated(
+                    filterDept ?? '', 'canEditWorker')) {
+                  return const SizedBox.shrink();
+                }
+                final terminatedCount = box.values
+                    .where((w) => w.isTerminated && w.department == filterDept)
+                    .length;
+                if (terminatedCount == 0) return const SizedBox.shrink();
+                return IconButton(
+                  icon: Stack(
+                    children: [
+                      const Icon(Icons.history_toggle_off, color: Colors.redAccent),
+                      Positioned(
+                        right: 0,
+                        top: 0,
+                        child: Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            color: Colors.red,
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                          child: Text(
+                            '$terminatedCount',
+                            style: const TextStyle(color: Colors.white, fontSize: 10),
+                            textAlign: TextAlign.center,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  tooltip: "المنتهية خدمتهم ($terminatedCount)",
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => WorkersScreen(
+                          departmentBoxName: departmentBoxName,
+                          departmentTitle: departmentTitle,
+                          isTerminatedSection: true,
+                        ),
+                      ),
+                    );
+                  },
+                );
+              },
+            ),
           IconButton(
             icon: const Icon(Icons.auto_fix_high, color: Colors.blueAccent),
             tooltip: "حذف التكرارات",
@@ -129,29 +218,31 @@ class WorkersScreen extends StatelessWidget {
                       workerBox: box, filterDepartment: filterDept),
                   Expanded(
                       child:
-                          WorkerList(box: box, filterDepartment: filterDept)),
+                          WorkerList(box: box, filterDepartment: filterDept, isTerminatedSection: isTerminatedSection)),
                 ],
               ),
             ),
           ),
         ),
       ),
-      floatingActionButton: ValueListenableBuilder<Box<Worker>>(
-        valueListenable: box.listenable(),
-        builder: (context, _, __) {
-          // فحص RBAC: هل يملك المستخدم صلاحية إضافة عامل في هذا القسم تحديداً؟
-          if (!AuthHelper.currentUserCanManageWorkers(
-              filterDept ?? '', 'canAddWorker')) {
-            return const SizedBox.shrink();
-          }
-          return FloatingActionButton(
-            heroTag: "workers_fab",
-            onPressed: () => WorkerForm.show(context,
-                box: box, defaultDepartment: filterDept),
-            child: const Icon(Icons.add),
-          );
-        },
-      ),
+      floatingActionButton: isTerminatedSection
+          ? const SizedBox.shrink()
+          : ValueListenableBuilder<Box<Worker>>(
+              valueListenable: box.listenable(),
+              builder: (context, _, __) {
+                // فحص RBAC: هل يملك المستخدم صلاحية إضافة عامل في هذا القسم تحديداً؟
+                if (!AuthHelper.currentUserCanManageWorkers(
+                    filterDept ?? '', 'canAddWorker')) {
+                  return const SizedBox.shrink();
+                }
+                return FloatingActionButton(
+                  heroTag: "workers_fab",
+                  onPressed: () => WorkerForm.show(context,
+                      box: box, defaultDepartment: filterDept),
+                  child: const Icon(Icons.add),
+                );
+              },
+            ),
     );
   }
 
@@ -164,7 +255,15 @@ class WorkersScreen extends StatelessWidget {
     for (int i = 0; i < box.length; i++) {
       final worker = box.getAt(i);
       if (worker == null) continue;
-      if (filterDept != null && worker.department != filterDept) continue;
+
+      // في قسم المنتهية خدمتهم، نعرض فقط العمال المنتهية خدمتهم
+      if (isTerminatedSection && !worker.isTerminated) continue;
+
+      // في الأقسام العادية، نستبعد العمال المنتهية خدمتهم ونطبق تصفية القسم
+      if (!isTerminatedSection) {
+        if (worker.isTerminated) continue;
+        if (filterDept != null && worker.department != filterDept) continue;
+      }
 
       final identifier = "${worker.name.trim()}_${worker.phone.trim()}";
 

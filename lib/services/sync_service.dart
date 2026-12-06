@@ -195,6 +195,9 @@ class SyncService extends SyncServiceBase
       // 6. المزامنة المبدئية لـ worker_actions (= attendance_logs)
       await _initWorkerActions(factoryId);
 
+      // 7. المزامنة المبدئية لسجل انتقالات الأقسام والإنهاء
+      await _initWorkerDepartmentTransfers(factoryId);
+
       // 9. المزامنة المبدئية لأوقات الوردية [FactorySync]
       if (_themeProvider != null) {
         await _initFactorySettings(factoryId, _themeProvider!);
@@ -1157,14 +1160,15 @@ class SyncService extends SyncServiceBase
     });
 
     // الحذف القاطع لمفتاح id بدون أي شروط (Unconditional Remove) لتوحيد هيكل الدفعة
-    if (table != 'die_cutting_forms' &&
-        table != 'worker_actions' &&
-        table != 'line_archived_reports' &&
-        table != 'die_cutting_archived_reports' &&
-        table != 'die_cutting_production_reports' &&
-        table != 'machines') {
-      result.remove('id');
-    }
+if (table != 'die_cutting_forms' &&
+    table != 'worker_actions' &&
+    table != 'worker_department_transfers' &&
+    table != 'line_archived_reports' &&
+    table != 'die_cutting_archived_reports' &&
+    table != 'die_cutting_production_reports' &&
+    table != 'machines') {
+  result.remove('id');
+}
 
     // جداول قسم التكسير تستخدم report_date بدلاً من date، ولا تحتوي على عمود colors أو department في Supabase
     if (table == 'die_cutting_archived_reports' ||

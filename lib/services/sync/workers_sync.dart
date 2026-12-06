@@ -18,6 +18,7 @@ mixin WorkersSync on SyncServiceBase {
   // ─── حقول القنوات ────────────────────────────────────────────────
   RealtimeChannel? _workersChannel;
   RealtimeChannel? _attendanceLogsChannel;
+  RealtimeChannel? _transfersChannel;
 
   // ==============================================================
   // Initial Sync
@@ -129,14 +130,50 @@ mixin WorkersSync on SyncServiceBase {
     }
   }
 
+  /// المزامنة المبدئية لسجل انتقالات الأقسام والإنهاء (worker_department_transfers)
+  Future<void> _initWorkerDepartmentTransfers(String factoryId) async {
+    try {
+      final res = await _supabase
+          .from('worker_department_transfers')
+          .select()
+          .eq('factory_id', factoryId)
+          .order('transferred_at', ascending: false);
+
+      // نحتفظ بسجل الانتقالات في صندوق إعدادات synchronisation (أو يمكن استخدام صندوق منفصل)
+      const boxName = 'worker_department_transfers';
+      final box = Hive.isBoxOpen(boxName)
+          ? Hive.box(boxName)
+          : await Hive.openBox(boxName);
+
+      await box.clear();
+      for (final r in res) {
+        final stableKey = r['id']?.toString();
+        if (stableKey == null) continue;
+        await box.put(stableKey, Map<String, dynamic>.from(r));
+      }
+      debugPrint('✅ WorkersSync: تم استرجاع ${res.length} سجل نقل قسم.');
+    } catch (e) {
+      if (e.toString().contains('AuthRetryableFetchException') || e.toString().contains('SocketException')) {
+        debugPrint('⚠️ [WorkersSync] شبكة غير مستقرة أثناء جلب الانتقالات: $e');
+      } else {
+        debugPrint('❌ WorkersSync.initialize(worker_department_transfers): $e');
+      }
+    }
+  }
+
   // ==============================================================
   // Channel Setup & Teardown
   // ==============================================================
 
-  /// إعداد قنوات العمال والحركات
+  /// إعداد قنوات العمال والحركات والانتقالات
   void _setupWorkersChannels(String factoryId) {
     _setupWorkersChannel(factoryId);
     _setupAttendanceLogsChannel(factoryId);
+    try {
+      _setupWorkerDepartmentTransfersChannel(factoryId);
+    } catch (e) {
+      debugPrint('⚠️ Failed to setup worker_department_transfers channel: $e');
+    }
   }
 
   void _setupWorkersChannel(String factoryId) {
@@ -219,7 +256,47 @@ mixin WorkersSync on SyncServiceBase {
         });
   }
 
-  /// إغلاق قنوات العمال والحركات
+  void _setupWorkerDepartmentTransfersChannel(String factoryId) {
+    final filter = PostgresChangeFilter(
+      type: PostgresChangeFilterType.eq,
+      column: 'factory_id',
+      value: factoryId,
+    );
+    _transfersChannel = _supabase
+        .channel('rt_worker_department_transfers_${factoryId}_v1')
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'worker_department_transfers',
+          filter: filter,
+          callback: (payload) {
+            debugPrint('📥 [worker_department_transfers] event=${payload.eventType} new=${payload.newRecord} old=${payload.oldRecord}');
+            _onWorkerDepartmentTransferChange(payload, factoryId);
+          },
+        )
+        .subscribe((status, error) {
+          if (status == RealtimeSubscribeStatus.subscribed) {
+            debugPrint('✅ SUBSCRIBED → worker_department_transfers (factory: $factoryId)');
+            _reconnectAttempts['workers_channels'] = 0;
+          } else if (status == RealtimeSubscribeStatus.timedOut) {
+            debugPrint('⏱️ TIMEOUT → worker_department_transfers — جدولة إعادة الاتصال...');
+            _scheduleReconnect('workers_channels', () async {
+              await _tearDownWorkersChannels();
+              _setupWorkersChannels(factoryId);
+            });
+          } else if (status == RealtimeSubscribeStatus.channelError) {
+            debugPrint('❌ CHANNEL ERROR → worker_department_transfers: $error');
+            _scheduleReconnect('workers_channels', () async {
+              await _tearDownWorkersChannels();
+              _setupWorkersChannels(factoryId);
+            });
+          } else {
+            debugPrint('📡 worker_department_transfers: $status ${error ?? ""}');
+          }
+        });
+  }
+
+  /// إغلاق قنوات العمال والحركات والانتقالات
   Future<void> _tearDownWorkersChannels() async {
     if (_workersChannel != null) {
       await _supabase.removeChannel(_workersChannel!);
@@ -228,6 +305,10 @@ mixin WorkersSync on SyncServiceBase {
     if (_attendanceLogsChannel != null) {
       await _supabase.removeChannel(_attendanceLogsChannel!);
       _attendanceLogsChannel = null;
+    }
+    if (_transfersChannel != null) {
+      await _supabase.removeChannel(_transfersChannel!);
+      _transfersChannel = null;
     }
   }
 
@@ -425,6 +506,90 @@ mixin WorkersSync on SyncServiceBase {
         }
       }
     } catch (e) { debugPrint('❌ _onAttendanceLogChange: $e'); }
+  }
+
+  // ─── worker_department_transfers ─────────────────────────────────
+  void _onWorkerDepartmentTransferChange(PostgresChangePayload payload, String myFactoryId) async {
+    try {
+      final isDelete = payload.eventType == PostgresChangeEvent.delete;
+      final record = isDelete ? payload.oldRecord : payload.newRecord;
+      if (record.isEmpty) { debugPrint('⚠️ [transfers] payload فارغ!'); return; }
+
+      final recordFactoryId = record['factory_id']?.toString();
+      if (!isDelete && recordFactoryId != myFactoryId) {
+        debugPrint('⏭️ [transfers] تجاهل: factory مختلف'); return;
+      }
+
+      if (!Hive.isBoxOpen('worker_department_transfers')) {
+        await Hive.openBox('worker_department_transfers');
+      }
+      final box = Hive.box('worker_department_transfers');
+      final stableKey = record['id']?.toString();
+      if (stableKey == null) { debugPrint('⚠️ [transfers] لا يوجد id!'); return; }
+
+      if (isDelete) {
+        await box.delete(stableKey);
+        debugPrint('🗑️ [transfers] حُذف سجل نقل: $stableKey');
+      } else {
+        await box.put(stableKey, Map<String, dynamic>.from(record));
+        debugPrint('✅ [transfers] تم حفظ/تحديث سجل نقل: $stableKey');
+
+        // تحديث حالة العامل في صناديق العمال إذا كانت العملية تخصه
+        final workerId = record['worker_id']?.toString();
+        final actionType = record['action_type']?.toString();
+        final toDept = record['to_department']?.toString();
+        final fromDept = record['from_department']?.toString();
+        final transferredBy = record['transferred_by']?.toString();
+        final reason = record['reason']?.toString();
+        final transferredAt = record['transferred_at']?.toString();
+
+        if (workerId != null && actionType != null) {
+          final allWorkerBoxNames = ['workers_flexo', 'workers_production', 'workers_staple', 'workers'];
+          for (final boxName in allWorkerBoxNames) {
+            if (!Hive.isBoxOpen(boxName)) continue;
+            final workerBox = Hive.box<Worker>(boxName);
+            for (var i = 0; i < workerBox.length; i++) {
+              final w = workerBox.getAt(i);
+              if (w == null || w.syncId != workerId) continue;
+              try {
+                if (actionType == 'terminate') {
+                  w.status = 'terminated';
+                  w.terminatedAt = transferredAt != null ? DateTime.tryParse(transferredAt) : null;
+                  w.terminatedReason = reason;
+                  w.terminatedBy = transferredBy;
+                  w.previousDepartment = fromDept;
+                } else if (actionType == 'reinstate') {
+                  w.status = 'active';
+                  w.terminatedAt = null;
+                  w.terminatedReason = null;
+                  w.terminatedBy = null;
+                } else if (actionType == 'transfer' && toDept != null) {
+                  w.previousDepartment = w.department;
+                  w.department = toDept;
+                }
+                // إضافة سجل إلى transfer_history
+                final historyEntry = <String, dynamic>{
+                  'action_type': actionType,
+                  'from_department': fromDept,
+                  'to_department': toDept,
+                  'transferred_at': transferredAt,
+                  'transferred_by': transferredBy,
+                  'reason': reason,
+                };
+                final currentHistory = List<Map<String, dynamic>>.from(w.transferHistory);
+                currentHistory.add(historyEntry);
+                w.transferHistory = currentHistory;
+
+                await w.save();
+                debugPrint('✅ [transfers] تم تحديث العامل ${w.name} (syncId=$workerId) وفق إجراء $actionType');
+              } catch (e) {
+                debugPrint('⚠️ [transfers] خطأ في تحديث العامل $boxName: $e');
+              }
+            }
+          }
+        }
+      }
+    } catch (e) { debugPrint('❌ _onWorkerDepartmentTransferChange: $e'); }
   }
 
   // ==============================================================

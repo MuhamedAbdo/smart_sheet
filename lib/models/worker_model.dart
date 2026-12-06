@@ -125,8 +125,38 @@ class Worker extends HiveObject {
   @HiveField(25, defaultValue: false)
   late bool canIssueJobOrders;
 
+  /// حالة العامل: 'active' أو 'terminated'
+  @HiveField(28, defaultValue: 'active')
+  late String status;
+
+  /// تاريخ ووقت إنهاء الخدمة (null إذا لم ينتهَ)
+  @HiveField(29)
+  DateTime? terminatedAt;
+
+  /// سبب إنهاء الخدمة
+  @HiveField(30)
+  late String? terminatedReason;
+
+  /// الموظف الذي نفذ إنهاء الخدمة (بريد إلكتروني أو معرف)
+  @HiveField(31)
+  late String? terminatedBy;
+
+  /// القسم السابق قبل آخر عملية نقل أو إنهاء
+  @HiveField(32)
+  late String? previousDepartment;
+
+  /// سجل انتقالات الأقسام والإنهاء وإعادة التعيين (قائمة من الخرائط)
+  @HiveField(33)
+  late List<Map<String, dynamic>> transferHistory;
+
   /// Alias for [id] — kept for backward compatibility with SyncService
   String? get syncId => id;
+
+  /// هل العامل منتهية خدمته؟
+  bool get isTerminated => status == 'terminated';
+
+  /// هل العامل نشط في الخدمة؟
+  bool get isActive => status == 'active';
 
   Worker({
     this.id,
@@ -157,6 +187,12 @@ class Worker extends HiveObject {
     this.canDeleteArchive = false,
     this.canAddWorkerAction = false,
     this.canIssueJobOrders = false,
+    this.status = 'active',
+    this.terminatedAt,
+    this.terminatedReason,
+    this.terminatedBy,
+    this.previousDepartment,
+    this.transferHistory = const [],
   }) {
     // Generate valid UUID v4 if not provided or invalid (fixes 22P02 error in Supabase)
     if (id == null || !id!.contains('-')) {
@@ -359,6 +395,12 @@ class Worker extends HiveObject {
       'can_delete_archive': canDeleteArchive,
       'can_add_worker_action': canAddWorkerAction,
       'can_issue_job_orders': canIssueJobOrders,
+      'status': status,
+      'terminated_at': terminatedAt?.toIso8601String(),
+      'terminated_reason': terminatedReason,
+      'terminated_by': terminatedBy,
+      'previous_department': previousDepartment,
+      'transfer_history': transferHistory,
     };
   }
 
@@ -406,6 +448,16 @@ class Worker extends HiveObject {
           map['can_add_worker_action'] ?? map['canAddWorkerAction'] ?? false,
       canIssueJobOrders:
           map['can_issue_job_orders'] ?? map['canIssueJobOrders'] ?? false,
+      status: map['status'] ?? 'active',
+      terminatedAt: map['terminated_at'] != null
+          ? DateTime.tryParse(map['terminated_at'])
+          : null,
+      terminatedReason: map['terminated_reason']?.toString(),
+      terminatedBy: map['terminated_by']?.toString(),
+      previousDepartment: map['previous_department']?.toString(),
+      transferHistory: (map['transfer_history'] as List?)
+          ?.map((e) => Map<String, dynamic>.from(e as Map))
+          .toList() ?? [],
     );
   }
 
@@ -442,6 +494,12 @@ class Worker extends HiveObject {
     bool? canDeleteArchive,
     bool? canAddWorkerAction,
     bool? canIssueJobOrders,
+    String? status,
+    DateTime? terminatedAt,
+    String? terminatedReason,
+    String? terminatedBy,
+    String? previousDepartment,
+    List<Map<String, dynamic>>? transferHistory,
   }) {
     return Worker(
       id: id ?? this.id,
@@ -473,6 +531,12 @@ class Worker extends HiveObject {
       canDeleteArchive: canDeleteArchive ?? this.canDeleteArchive,
       canAddWorkerAction: canAddWorkerAction ?? this.canAddWorkerAction,
       canIssueJobOrders: canIssueJobOrders ?? this.canIssueJobOrders,
+      status: status ?? this.status,
+      terminatedAt: terminatedAt ?? this.terminatedAt,
+      terminatedReason: terminatedReason ?? this.terminatedReason,
+      terminatedBy: terminatedBy ?? this.terminatedBy,
+      previousDepartment: previousDepartment ?? this.previousDepartment,
+      transferHistory: transferHistory ?? this.transferHistory,
     );
   }
 }

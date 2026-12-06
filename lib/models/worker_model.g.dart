@@ -44,13 +44,22 @@ class WorkerAdapter extends TypeAdapter<Worker> {
       canDeleteArchive: fields[23] == null ? false : fields[23] as bool,
       canAddWorkerAction: fields[24] == null ? false : fields[24] as bool?,
       canIssueJobOrders: fields[25] == null ? false : fields[25] as bool,
+      status: fields[28] == null ? 'active' : fields[28] as String,
+      terminatedAt: fields[29] as DateTime?,
+      terminatedReason: fields[30] as String?,
+      terminatedBy: fields[31] as String?,
+      previousDepartment: fields[32] as String?,
+      transferHistory: (fields[33] as List?)
+          ?.map((dynamic e) => (e as Map).cast<String, dynamic>())
+          .toList() ??
+          [],
     ).._actions = (fields[3] as HiveList?)?.castHiveList();
   }
 
   @override
   void write(BinaryWriter writer, Worker obj) {
     writer
-      ..writeByte(28)
+      ..writeByte(34)
       ..writeByte(0)
       ..write(obj.name)
       ..writeByte(1)
@@ -106,7 +115,19 @@ class WorkerAdapter extends TypeAdapter<Worker> {
       ..writeByte(24)
       ..write(obj.canAddWorkerAction)
       ..writeByte(25)
-      ..write(obj.canIssueJobOrders);
+      ..write(obj.canIssueJobOrders)
+      ..writeByte(28)
+      ..write(obj.status)
+      ..writeByte(29)
+      ..write(obj.terminatedAt)
+      ..writeByte(30)
+      ..write(obj.terminatedReason)
+      ..writeByte(31)
+      ..write(obj.terminatedBy)
+      ..writeByte(32)
+      ..write(obj.previousDepartment)
+      ..writeByte(33)
+      ..write(obj.transferHistory);
   }
 
   @override

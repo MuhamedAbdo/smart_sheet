@@ -183,6 +183,37 @@ class AuthHelper {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
+  //  صلاحيات إدارة المنتهية خدمتهم (Admin / HR فقط)
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /// التحقق من صلاحية المستخدم الحالي لإدارة عمال المنتهية خدمتهم
+  /// (إنهاء خدمة، إعادة تعيين، نقل بين أقسام).
+  /// يُسمح فقط لـ SuperAdmin / FactoryAdmin أو لمستخدم قسم الموارد البشرية (hr)
+  /// الذي يملك الصلاحية الأساسية المناسبة.
+  static bool currentUserCanManageTerminated(
+    String targetWorkerDepartment,
+    String action,
+  ) {
+    if (PermissionHelper.isSuspended) return false;
+    if (isSuperAdmin || PermissionHelper.isFactoryAdmin) return true;
+    final user = currentWorker;
+    if (user == null) return false;
+    // التحقق الأساسي من الصلاحية المطلوبة
+    final bool basePermission = _getWorkerPermission(user, action);
+    if (!basePermission) return false;
+    // قسم الموارد البشرية → صلاحية شاملة على كل المصنع
+    if (user.department == 'hr') {
+      return true;
+    }
+    // الإدارة المحلية — قسمه فقط
+    if (user.department == targetWorkerDepartment) {
+      return true;
+    }
+    // قسم مختلف وغير HR → false
+    return false;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
   //  دوال مساعدة خاصة
   // ─────────────────────────────────────────────────────────────────────────
 

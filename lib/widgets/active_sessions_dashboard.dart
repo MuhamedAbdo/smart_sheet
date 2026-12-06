@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/live_session.dart';
 import 'package:smart_sheet/models/downtime_interval.dart';
+import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/widgets/session_card.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/server_time_service.dart';
@@ -55,6 +56,23 @@ class ActiveSessionsDashboard extends StatelessWidget {
               } else {
                 return s.department == department;
               }
+            })
+            .where((session) {
+              // ✅ استبعاد أي جلسة تابعة لعامل منتهية خدمته (status == 'terminated')
+              // ضمان دائم حتى بعد Restart / إعادة مزامنة من السحابة
+              if (!Hive.isBoxOpen('workers')) return true;
+              final workerBox = Hive.box<Worker>('workers');
+              final isTerminated = workerBox.values.any((w) {
+                final byId = w.status == 'terminated' &&
+                    w.id != null &&
+                    session.technicianId != null &&
+                    session.technicianId == w.id;
+                final byName = w.status == 'terminated' &&
+                    session.technicianName.trim().isNotEmpty &&
+                    session.technicianName.trim() == w.name.trim();
+                return byId || byName;
+              });
+              return !isTerminated;
             })
             .toList()
             .reversed

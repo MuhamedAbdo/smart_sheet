@@ -236,4 +236,46 @@ class WorkerAction extends HiveObject {
 
   @override
   int get hashCode => id?.hashCode ?? 0;
+
+  /// Creates a copy of this WorkerAction with the given fields replaced.
+  WorkerAction copyWith({
+    String? type,
+    double? days,
+    DateTime? date,
+    String? notes,
+    DateTime? returnDate,
+    int? startTimeHour,
+    int? startTimeMinute,
+    int? endTimeHour,
+    int? endTimeMinute,
+    double? amount,
+    double? bonusDays,
+    String? factoryId,
+    String? workerName,
+    String? workerId,
+    String? createdByDeviceId,
+    String? shiftName,
+    DateTime? expectedReturnDate,
+  }) {
+    return WorkerAction(
+      id: id,
+      type: type ?? this.type,
+      days: days ?? this.days,
+      date: date ?? this.date,
+      notes: notes ?? this.notes,
+      returnDate: returnDate ?? this.returnDate,
+      startTimeHour: startTimeHour ?? this.startTimeHour,
+      startTimeMinute: startTimeMinute ?? this.startTimeMinute,
+      endTimeHour: endTimeHour ?? this.endTimeHour,
+      endTimeMinute: endTimeMinute ?? this.endTimeMinute,
+      amount: amount ?? this.amount,
+      bonusDays: bonusDays ?? this.bonusDays,
+      factoryId: factoryId ?? this.factoryId,
+      workerName: workerName ?? this.workerName,
+      workerId: workerId ?? this.workerId,
+      createdByDeviceId: createdByDeviceId ?? this.createdByDeviceId,
+      shiftName: shiftName ?? this.shiftName,
+      expectedReturnDate: expectedReturnDate ?? this.expectedReturnDate,
+    );
+  }
 }

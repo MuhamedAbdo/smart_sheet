@@ -7,14 +7,24 @@ class WorkerCard extends StatefulWidget {
   final Worker worker;
   final VoidCallback? onEdit;
   final VoidCallback? onDelete;
+  final VoidCallback? onTerminate;
+  final VoidCallback? onReinstate;
+  final VoidCallback? onTransfer;
+  final VoidCallback? onEditTerminatedAt;
   final VoidCallback onTap;
+  final bool isTerminatedSection;
 
   const WorkerCard({
     super.key,
     required this.worker,
     required this.onEdit,
     required this.onDelete,
+    this.onTerminate,
+    this.onReinstate,
+    this.onTransfer,
+    this.onEditTerminatedAt,
     required this.onTap,
+    this.isTerminatedSection = false,
   });
 
   @override
@@ -53,6 +63,25 @@ class _WorkerCardState extends State<WorkerCard> {
                 ),
               ),
               _buildStatusDot(),
+              if (widget.worker.isTerminated) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.red.withValues(alpha: 0.2),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.red.withValues(alpha: 0.5)),
+                  ),
+                  child: const Text(
+                    'منتهية الخدمة',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.bold,
+                      color: Colors.red,
+                    ),
+                  ),
+                ),
+              ],
             ],
           ),
           _buildInfoRow(
@@ -68,52 +97,162 @@ class _WorkerCardState extends State<WorkerCard> {
             labelColor: textTheme.bodyMedium?.color?.withValues(alpha: 0.8),
             textColor: colorScheme.secondary,
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: widget.onTap,
-                  icon: Icon(Icons.list_alt,
-                      size: 18, color: colorScheme.primary),
-                  label: Text('التفاصيل',
-                      style: TextStyle(color: colorScheme.primary)),
-                  style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12)),
-                ),
-              ),
-              if (widget.onEdit != null) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: widget.onEdit,
-                    icon:
-                        Icon(Icons.edit, size: 18, color: colorScheme.primary),
-                    label: Text('تعديل',
-                        style: TextStyle(color: colorScheme.primary)),
-                    style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 12)),
+          // إظهار تفاصيل الإنهاء في قسم المنتهية خدمتهم
+          if (widget.isTerminatedSection && widget.worker.isTerminated) ...[
+            const SizedBox(height: 5),
+            _buildInfoRow(
+              'تاريخ الإنهاء:',
+              widget.worker.terminatedAt != null
+                  ? '${widget.worker.terminatedAt!.day}/${widget.worker.terminatedAt!.month}/${widget.worker.terminatedAt!.year}'
+                  : '—',
+              labelColor: textTheme.bodyMedium?.color?.withValues(alpha: 0.8),
+              textColor: Colors.red.shade700,
+            ),
+            const SizedBox(height: 5),
+            _buildInfoRow(
+              'السبب:',
+              widget.worker.terminatedReason?.isNotEmpty == true
+                  ? widget.worker.terminatedReason!
+                  : '—',
+              labelColor: textTheme.bodyMedium?.color?.withValues(alpha: 0.8),
+              textColor: Colors.red.shade700,
+            ),
+            const SizedBox(height: 5),
+            _buildInfoRow(
+              'بواسطة:',
+              widget.worker.terminatedBy?.isNotEmpty == true
+                  ? widget.worker.terminatedBy!
+                  : '—',
+              labelColor: textTheme.bodyMedium?.color?.withValues(alpha: 0.8),
+              textColor: Colors.red.shade700,
+            ),
+          ],
+           const SizedBox(height: 10),
+           Row(
+             children: [
+               Expanded(
+                 child: OutlinedButton.icon(
+                   onPressed: widget.onTap,
+                   icon: Icon(Icons.list_alt,
+                       size: 18, color: colorScheme.primary),
+                   label: Text('التفاصيل',
+                       maxLines: 1,
+                       overflow: TextOverflow.ellipsis,
+                       style: TextStyle(color: colorScheme.primary)),
+                   style: OutlinedButton.styleFrom(
+                       padding: const EdgeInsets.symmetric(vertical: 12)),
+                 ),
+               ),
+               if (widget.onEdit != null) ...[
+                 const SizedBox(width: 12),
+                 Expanded(
+                   child: OutlinedButton.icon(
+                     onPressed: widget.onEdit,
+                     icon:
+                         Icon(Icons.edit, size: 18, color: colorScheme.primary),
+                     label: Text('تعديل',
+                         maxLines: 1,
+                         overflow: TextOverflow.ellipsis,
+                         style: TextStyle(color: colorScheme.primary)),
+                     style: OutlinedButton.styleFrom(
+                         padding: const EdgeInsets.symmetric(vertical: 12)),
+                   ),
+                 ),
+               ],
+               if (widget.onDelete != null) ...[
+                 const SizedBox(width: 12),
+                 Expanded(
+                   child: ElevatedButton.icon(
+                     onPressed: widget.onDelete,
+                     icon:
+                         const Icon(Icons.delete, size: 18, color: Colors.white),
+                     label: const Text('حذف',
+                         maxLines: 1,
+                         overflow: TextOverflow.ellipsis,
+                         style: TextStyle(color: Colors.white)),
+                     style: ElevatedButton.styleFrom(
+                       backgroundColor: Colors.red,
+                       padding: const EdgeInsets.symmetric(vertical: 12),
+                     ),
+                   ),
+                 ),
+               ],
+                if (widget.onTerminate != null ||
+                    widget.onReinstate != null ||
+                    widget.onTransfer != null) ...[
+                  const SizedBox(width: 12),
+                  PopupMenuButton<String>(
+                    icon: Icon(Icons.more_vert, color: colorScheme.primary),
+                    tooltip: 'إجراءات العامل',
+                    onSelected: (value) {
+                      if (value == 'terminate') widget.onTerminate?.call();
+                      if (value == 'reinstate') widget.onReinstate?.call();
+                      if (value == 'transfer') widget.onTransfer?.call();
+                      if (value == 'edit_terminated_at') {
+                        widget.onEditTerminatedAt?.call();
+                      }
+                    },
+                    itemBuilder: (context) => [
+                      // للعاملين النشطين: إنهاء خدمة + نقل قسم
+                      if (!widget.worker.isTerminated) ...[
+                        if (widget.onTerminate != null)
+                          const PopupMenuItem<String>(
+                            value: 'terminate',
+                            child: Row(
+                              children: [
+                                Icon(Icons.cancel_schedule_send,
+                                    size: 18, color: Colors.red),
+                                SizedBox(width: 8),
+                                Text('إنهاء خدمة',
+                                    style: TextStyle(color: Colors.red)),
+                              ],
+                            ),
+                          ),
+                        if (widget.onTransfer != null)
+                          const PopupMenuItem<String>(
+                            value: 'transfer',
+                            child: Row(
+                              children: [
+                                Icon(Icons.swap_horiz, size: 18, color: Colors.blue),
+                                SizedBox(width: 8),
+                                Text('نقل قسم',
+                                    style: TextStyle(color: Colors.blue)),
+                              ],
+                            ),
+                          ),
+                      ],
+                      // للمنتهية خدمتهم: إعادة تعيين فقط (مع اختيار القسم داخلياً)
+                      if (widget.worker.isTerminated && widget.onReinstate != null)
+                        const PopupMenuItem<String>(
+                          value: 'reinstate',
+                          child: Row(
+                            children: [
+                              Icon(Icons.restore, size: 18, color: Colors.green),
+                              SizedBox(width: 8),
+                              Text('إعادة تعيين',
+                                  style: TextStyle(color: Colors.green)),
+                            ],
+                          ),
+                        ),
+                      if (widget.worker.isTerminated &&
+                          widget.onEditTerminatedAt != null)
+                        const PopupMenuItem<String>(
+                          value: 'edit_terminated_at',
+                          child: Row(
+                            children: [
+                              Icon(Icons.edit_calendar,
+                                  size: 18, color: Colors.orange),
+                              SizedBox(width: 8),
+                              Text('تعديل تاريخ الإنهاء',
+                                  style: TextStyle(color: Colors.orange)),
+                            ],
+                          ),
+                        ),
+                    ],
                   ),
-                ),
-              ],
-              if (widget.onDelete != null) ...[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: ElevatedButton.icon(
-                    onPressed: widget.onDelete,
-                    icon:
-                        const Icon(Icons.delete, size: 18, color: Colors.white),
-                    label: const Text('حذف',
-                        style: TextStyle(color: Colors.white)),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: Colors.red,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
+                ],
+             ],
+           ),
         ],
       ),
     );

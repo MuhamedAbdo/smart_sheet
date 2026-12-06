@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart'; // For PointerDeviceKind
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
@@ -62,6 +63,49 @@ import 'package:smart_sheet/models/staple_production_report.dart';
 import 'package:smart_sheet/config/constants.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 
+// ─── Custom ScrollBehavior for Windows/Desktop ──────────────────────────────
+// يدعم السحب بالماوس/تراكباد في القوائم الأفقية (ListView.builder مع scrollDirection: Axis.horizontal)
+// ويظهر مؤشرات التمرير الجانبية عند وجود محتوى خارج العرض
+class _DesktopScrollBehavior extends ScrollBehavior {
+  const _DesktopScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => {
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.touch,
+        PointerDeviceKind.stylus,
+      };
+
+  @override
+  ScrollPhysics getScrollPhysics(BuildContext context) {
+    // على Windows/desktop، استخدم فيزياء التمرير التي تدعم السحب بالماوس
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      return const BouncingScrollPhysics(parent: ClampingScrollPhysics());
+    }
+    return super.getScrollPhysics(context);
+  }
+
+  Widget buildViewportChrome(
+    BuildContext context,
+    Widget child,
+    AxisDirection axisDirection,
+  ) {
+    // على الديسكتوب، أظهر مؤشرات التمرير (scrollbars) دائماً عند التمرير الأفقي
+    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+      return Scrollbar(
+        thumbVisibility: true,
+        trackVisibility: true,
+        thickness: 8,
+        radius: const Radius.circular(4),
+        child: child,
+      );
+    }
+    return child;
+  }
+}
+
+// استثناء شهادات SSL للـ development
 class MyHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
@@ -779,40 +823,43 @@ class _SmartSheetAppState extends State<SmartSheetApp>
 
       // ✅ تطبيق حجم الخط عالمياً والتخطيط المكتبي عبر الـ Builder
       builder: (context, child) {
-        return Scaffold(
-          resizeToAvoidBottomInset: false,
-          backgroundColor: themeProvider.theme.scaffoldBackgroundColor,
-          body: Column(
-            children: [
-              if (!kIsWeb && Platform.isWindows) const DesktopTitleBar(),
-              Expanded(
-                child: Row(
-                  children: [
-                    if (!kIsWeb && Platform.isWindows)
-                      ValueListenableBuilder<String?>(
-                        valueListenable: currentRouteNotifier,
-                        builder: (context, routeName, child) {
-                          if (routeName == '/' ||
-                              routeName == AuthScreen.routeName ||
-                              routeName == GatekeeperScreen.routeName) {
-                            return const SizedBox.shrink();
-                          }
-                          return const DesktopSidebar();
-                        },
-                      ),
-                    Expanded(
-                      child: MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          textScaler:
-                              TextScaler.linear(themeProvider.fontScale),
+        return ScrollConfiguration(
+          behavior: const _DesktopScrollBehavior(),
+          child: Scaffold(
+            resizeToAvoidBottomInset: false,
+            backgroundColor: themeProvider.theme.scaffoldBackgroundColor,
+            body: Column(
+              children: [
+                if (!kIsWeb && Platform.isWindows) const DesktopTitleBar(),
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (!kIsWeb && Platform.isWindows)
+                        ValueListenableBuilder<String?>(
+                          valueListenable: currentRouteNotifier,
+                          builder: (context, routeName, child) {
+                            if (routeName == '/' ||
+                                routeName == AuthScreen.routeName ||
+                                routeName == GatekeeperScreen.routeName) {
+                              return const SizedBox.shrink();
+                            }
+                            return const DesktopSidebar();
+                          },
                         ),
-                        child: child!,
+                      Expanded(
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            textScaler:
+                                TextScaler.linear(themeProvider.fontScale),
+                          ),
+                          child: child!,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       },
