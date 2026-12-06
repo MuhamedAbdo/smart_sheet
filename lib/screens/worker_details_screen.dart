@@ -12,6 +12,7 @@ import '../../widgets/active_absence_card.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/services/phone_contacts_service.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
+import 'package:smart_sheet/utils/auth_helper.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -455,6 +456,7 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
   }
 
   Future<void> _copyPhoneToClipboard() async {
+    if (!AuthHelper.currentUserCanContactWorker(_worker)) return;
     await Clipboard.setData(ClipboardData(text: _worker.phone));
 
     UIUtils.showInfoSnackBar(
@@ -484,14 +486,18 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
     final bool canDeleteThisWorker =
         isSuperAdmin || canManageForThisWorker((cw) => cw.canDelete);
 
+    /// هل يُسمح للمستخدم الحالي بعرض أرقام اتصال/واتساب العامل المعروض؟
+    final bool canContact = AuthHelper.currentUserCanContactWorker(_worker);
+
     return Scaffold(
       resizeToAvoidBottomInset: true,
       appBar: AppBar(
         title: Text("👤 ${_worker.name}"),
         centerTitle: true,
         actions: [
-          // ─── قائمة اتصال مدمجة في AppBar ────────────────────────
-          PopupMenuButton<String>(
+          // ─── قائمة اتصال مدمجة في AppBar (م_protected بصلاحيات الخصوصية) ───
+          if (canContact) ...[
+            PopupMenuButton<String>(
             icon: const Icon(Icons.phone_outlined),
             tooltip: 'خيارات الاتصال',
             onSelected: (value) {
@@ -554,6 +560,7 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
                 ),
             ],
           ),
+          ],
         ],
       ),
       body: Center(
@@ -1678,6 +1685,7 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
   }
 
   void _handleCall() {
+    if (!AuthHelper.currentUserCanContactWorker(_worker)) return;
     final p1 = _worker.phone.trim();
     final p2 = _worker.secondaryPhone?.trim() ?? '';
 
@@ -1730,6 +1738,7 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
   }
 
   void _handleWhatsApp() {
+    if (!AuthHelper.currentUserCanContactWorker(_worker)) return;
     final wp = _worker.whatsappPhone?.trim();
     final p1 = _worker.phone.trim();
     final target = (wp != null && wp.isNotEmpty) ? wp : p1;
@@ -1737,6 +1746,7 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
   }
 
   Future<void> _handleSaveToContacts() async {
+    if (!AuthHelper.currentUserCanContactWorker(_worker)) return;
     final p1 = _worker.phone.trim();
     final p2 = _worker.secondaryPhone?.trim() ?? '';
     final primary = p1.isNotEmpty ? p1 : p2;

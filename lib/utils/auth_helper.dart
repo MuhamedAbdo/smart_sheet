@@ -214,8 +214,51 @@ class AuthHelper {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  //  دوال مساعدة خاصة
+  //  صلاحية عرض أرقام الاتصال والواتساب (خصوصية الطاقم)
   // ─────────────────────────────────────────────────────────────────────────
+
+  /// هل يحق للمستخدم الحالي عرض أرقام الاتصال والواتساب لـ [targetWorker]؟
+  ///
+  /// القواعد:
+  ///   1. السوبر أدمن / مدير المصنع → جميع العاملين في المصنع.
+  ///   2. قسم الموارد البشرية (hr) → جميع العاملين في المصنع.
+  ///   3. مشرف / رئيس قسم → العاملين في قسمه فقط (نفس department).
+  ///   4. العامل المستهدف هو المستخدم نفسه → رقمه الخاص مسموح (ليس زميلاً).
+  ///   5. بخلاف ذلك → false (لا يُكشف رقم زميل خارج نطاق الصلاحية).
+  static bool currentUserCanContactWorker(Worker targetWorker) {
+    if (PermissionHelper.isSuspended) return false;
+    if (isSuperAdmin || PermissionHelper.isFactoryAdmin) return true;
+    final user = currentWorker;
+    if (user == null) return false;
+
+    // رقم العامل الخاص به — ليس تسريباً لزميل
+    if (_sameUser(user, targetWorker)) return true;
+
+    // الموارد البشرية — صلاحية شاملة على كل المصنع
+    if (user.department == 'hr') return true;
+
+    // المشرف / رئيس قسم — قسمه فقط
+    if (_isSupervisor(user) && user.department == targetWorker.department) {
+      return true;
+    }
+
+    // قسم مختلف وغير مصرح → false
+    return false;
+  }
+
+  /// هل السجلان يمثلان نفس المستخدم المسجل دخولاً؟
+  static bool _sameUser(Worker a, Worker b) {
+    final aEmail = a.email?.trim().toLowerCase();
+    final bEmail = b.email?.trim().toLowerCase();
+    if (aEmail != null && aEmail.isNotEmpty && aEmail == bEmail) return true;
+    return (a.id ?? '').isNotEmpty && a.id == b.id;
+  }
+
+  /// هل المستخدم مشرف أو رئيس قسم (للنطاقsection-based contact)
+  static bool _isSupervisor(Worker user) {
+    final job = user.job.toLowerCase().trim();
+    return job.contains('مشرف') || job.contains('رئيس قسم');
+  }
 
   /// يُرجع قيمة صلاحية الإنتاج المطلوبة من Worker
   static bool _getProductionPermission(Worker user, String action) {
