@@ -4,6 +4,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 
 /// خدمة إدارة أيقونة النظام (System Tray) والتشغيل التلقائي وإدارة النوافذ لنظام Windows فقط.
 class WindowsTrayService with TrayListener, WindowListener {
@@ -134,6 +135,13 @@ class WindowsTrayService with TrayListener, WindowListener {
     } catch (e) {
       debugPrint('⚠️ [WindowsTrayService] Error exiting app: $e');
     } finally {
+      // ✅ إغلاق جميع صناديق Hive قبل الخروج لتحرير ملفات .lock
+      try {
+        await Hive.close();
+        debugPrint('✅ [WindowsTrayService] Hive boxes closed, lock files released.');
+      } catch (e) {
+        debugPrint('⚠️ [WindowsTrayService] Error closing Hive: $e');
+      }
       exit(0);
     }
   }

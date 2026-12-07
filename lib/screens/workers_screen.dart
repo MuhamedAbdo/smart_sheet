@@ -214,8 +214,9 @@ class WorkersScreen extends StatelessWidget {
               constraints: const BoxConstraints(maxWidth: 600),
               child: Column(
                 children: [
-                  ActiveAbsencesDashboard(
-                      workerBox: box, filterDepartment: filterDept),
+                  if (!isTerminatedSection)
+                    ActiveAbsencesDashboard(
+                        workerBox: box, filterDepartment: filterDept),
                   Expanded(
                       child:
                           WorkerList(box: box, filterDepartment: filterDept, isTerminatedSection: isTerminatedSection)),

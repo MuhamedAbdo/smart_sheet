@@ -28,12 +28,30 @@ class _SplashScreenState extends State<SplashScreen> {
     final minDelay = Future.delayed(
         const Duration(milliseconds: 2500)); // مدة أطول قليلاً لتناسب الديسكتوب
 
-    // تشغيل التهيئة الثقيلة في الخلفية
-    final heavyInit = initializeHeavyData();
+    // تشغيل التهيئة الثقيلة في الخلفية مع معالجة أخطاء آمنة
+    // إذا فشلت التهيئة، نسجل الخطأ ونكمل الانتقال للشاشة الرئيسية بدلاً من التعليق
+    String? heavyInitError;
+    Future<void> safeHeavyInit() async {
+      try {
+        await initializeHeavyData();
+      } catch (e, st) {
+        heavyInitError = e.toString();
+        debugPrint('❌ SplashScreen: initializeHeavyData failed: $e\n$st');
+        // لا نعيد رمي الخطأ — نكتفي بتسجيله ونكمل الانتقال
+      }
+    }
+
+    final heavyInit = safeHeavyInit();
 
     await Future.wait([minDelay, heavyInit]);
 
     if (!mounted) return;
+
+    // إذا كان هناك خطأ في التهيئة الثقيلة، نعرض رسالة واضحة في اللوج
+    // لكن لا نمنع الانتقال للشاشة الرئيسية
+    if (heavyInitError != null) {
+      debugPrint('⚠️ SplashScreen: تطبيق يعمل بوظائف محدودة بسبب خطأ التهيئة: $heavyInitError');
+    }
 
     try {
       // ✅ فحص شامل لحالة التفعيل (is_device_unlocked / has_valid_code) عبر جميع الطبقات

@@ -6,11 +6,19 @@ class WorkerUtils {
   /// 1- القسم الحالي (يظهر أولاً)
   /// 2- الدور (مشرف، رئيس قسم، فني، مساعد، عامل)
   /// 3- باقي الأقسام مرتبة أيضاً بحسب الدور
-  static List<Worker> getSortedWorkers(String currentDepartment) {
+  /// 
+  /// [includeTerminated] - إذا كان true، يُضمن العمال المنتهية خدمتهم (افتراضياً false)
+  static List<Worker> getSortedWorkers(String currentDepartment,
+      {bool includeTerminated = false}) {
     if (!Hive.isBoxOpen('workers')) return [];
 
     final box = Hive.box<Worker>('workers');
     final workers = box.values.toList();
+
+    // استبعاد العمال المنتهية خدمتهم ما لم يُطلب خلاف ذلك
+    if (!includeTerminated) {
+      workers.removeWhere((w) => w.isTerminated || w.status == 'terminated');
+    }
 
     // خريطة ترتيب الأدوار (الرقم الأقل = أولوية أعلى)
     final rolePriority = {

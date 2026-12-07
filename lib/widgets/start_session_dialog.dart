@@ -298,15 +298,17 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
                         final fId = await SupabaseManager.getFactoryId();
                         final deviceId = await DeviceManager.getDeviceId();
 
-                        String? techId = PermissionHelper.currentWorker?.id;
+String? techId = PermissionHelper.currentWorker?.id;
                         if (techId == null && Hive.isBoxOpen('workers')) {
                           try {
                             techId = Hive.box<Worker>('workers')
                                 .values
                                 .firstWhere(
                                   (w) =>
+                                      !w.isTerminated &&
+                                      w.status != 'terminated' &&
                                       w.name.trim().toLowerCase() ==
-                                      techController.text.trim().toLowerCase(),
+                                          techController.text.trim().toLowerCase(),
                                 )
                                 .id;
                           } catch (_) {}
@@ -317,8 +319,10 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
                                 .values
                                 .firstWhere(
                                   (w) =>
+                                      !w.isTerminated &&
+                                      w.status != 'terminated' &&
                                       w.name.trim().toLowerCase() ==
-                                      techController.text.trim().toLowerCase(),
+                                          techController.text.trim().toLowerCase(),
                                 )
                                 .id;
                           } catch (_) {}

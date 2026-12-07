@@ -146,8 +146,10 @@ class _StartProductionSessionScreenState
               .values
               .firstWhere(
                 (w) =>
+                    !w.isTerminated &&
+                    w.status != 'terminated' &&
                     w.name.trim().toLowerCase() ==
-                    _techController.text.trim().toLowerCase(),
+                        _techController.text.trim().toLowerCase(),
               )
               .id;
         } catch (_) {}
@@ -655,7 +657,11 @@ class _StartProductionSessionScreenState
     List<String> workersList = [];
     if (Hive.isBoxOpen('workers_production')) {
       final box = Hive.box<Worker>('workers_production');
-      workersList = box.values.map((w) => w.name.trim()).toSet().toList();
+      workersList = box.values
+          .where((w) => !w.isTerminated && w.status != 'terminated')
+          .map((w) => w.name.trim())
+          .toSet()
+          .toList();
     }
 
     return Autocomplete<String>(
