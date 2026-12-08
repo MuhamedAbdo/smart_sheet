@@ -904,15 +904,21 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   }
 
   Future<void> _replaceImage(int index) async {
+    final ImageSource? source = await _showImageSourceDialog();
+    if (source == null) {
+      if (mounted) setState(() => _isProcessing = false);
+      return;
+    }
+
     setState(() => _isProcessing = true);
     dynamic newImage;
     try {
-      if (!kIsWeb && Platform.isAndroid) {
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         final ImagePicker picker = ImagePicker();
-        final XFile? image =
-            await picker.pickImage(source: ImageSource.gallery);
+        final XFile? image = await picker.pickImage(source: source);
         if (image != null) newImage = File(image.path);
       } else {
+        // Desktop/Web: Use file picker (source is ignored, always gallery)
         final FilePickerResult? result = await FilePicker.platform.pickFiles(
           type: FileType.image,
           allowMultiple: false,
@@ -935,6 +941,42 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     } else if (mounted) {
       setState(() => _isProcessing = false);
     }
+  }
+
+  Future<ImageSource?> _showImageSourceDialog() async {
+    final isMobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    return showDialog<ImageSource>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('اختر مصدر الصورة'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library, color: Colors.blue),
+              title: Text(isMobile ? 'الاستوديو' : 'ملفات الجهاز'),
+              subtitle: Text(isMobile
+                  ? 'اختيار صورة من المعرض/الجهاز'
+                  : 'اختيار صورة من ملفات الجهاز'),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+            if (isMobile)
+              ListTile(
+                leading: const Icon(Icons.camera_alt, color: Colors.green),
+                title: const Text('الكاميرا'),
+                subtitle: const Text('التقاط صورة جديدة مباشرة'),
+                onTap: () => Navigator.pop(ctx, ImageSource.camera),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
   }
 
   // ignore: unused_element — محجوب مؤقتاً مع واجهة العميل المبسطة

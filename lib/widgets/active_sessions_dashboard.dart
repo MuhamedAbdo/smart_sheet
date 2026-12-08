@@ -58,6 +58,8 @@ class ActiveSessionsDashboard extends StatelessWidget {
               }
             })
             .where((session) {
+              // ✅ استبعاد الجلسات المجدولة (status == 'scheduled') — لا تظهر ضمن الجارية
+              if (session.status == 'scheduled') return false;
               // ✅ استبعاد أي جلسة تابعة لعامل منتهية خدمته (status == 'terminated')
               // ضمان دائم حتى بعد Restart / إعادة مزامنة من السحابة
               if (!Hive.isBoxOpen('workers')) return true;

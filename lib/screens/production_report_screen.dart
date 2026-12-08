@@ -5,6 +5,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/screens/flexo_archive_screen.dart';
 import 'package:smart_sheet/widgets/production_report_form.dart';
 import 'package:smart_sheet/widgets/start_session_dialog.dart';
+import 'package:smart_sheet/widgets/scheduled_sessions_dialog.dart';
 import 'package:smart_sheet/models/live_session.dart';
 import 'package:smart_sheet/models/flexo_production_report.dart';
 import 'package:smart_sheet/models/die_cutting_production_report.dart';
@@ -2272,6 +2273,18 @@ class _FlexoProductionReportScreenState
     );
   }
 
+  void _showScheduledSessionsDialog() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (context) =>
+          ScheduledSessionsDialog(department: widget.department ?? 'flexo'),
+    );
+  }
+
   // ─── BottomSheet خيارات بدء الإنتاج (الـ FAB) ─────────────────────────────────
   void _showProductionOptionsSheet() {
     final dept = widget.department ?? 'flexo';
@@ -2386,6 +2399,24 @@ class _FlexoProductionReportScreenState
                   } else {
                     _showStartSessionDialog();
                   }
+                },
+              ),
+
+              const SizedBox(height: 12),
+
+              // ─── الخيار الثالث: الجلسات المجدولة ─────────────────────────────
+              _buildOptionTile(
+                context: sheetCtx,
+                icon: Icons.schedule_rounded,
+                iconColor: Colors.blue.shade700,
+                bgColor: Colors.blue.shade700.withValues(alpha: 0.10),
+                title: 'الأوردرات المجدولة ⏰',
+                subtitle: 'عرض وإدارة الأوردرات المجدولة محلياً.',
+                isDark: isDark,
+                subtitleColor: subtitleColor,
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _showScheduledSessionsDialog();
                 },
               ),
 

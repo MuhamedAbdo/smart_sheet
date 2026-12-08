@@ -107,7 +107,7 @@ class _StartProductionSessionScreenState
     super.dispose();
   }
 
-  Future<void> _startSession() async {
+  Future<void> _saveSession({required bool isScheduled}) async {
     if (_selectedMachine == null || _clientController.text.trim().isEmpty) {
       UIUtils.showInfoSnackBar(
         message: 'يرجى اختيار الماكينة وإدخال اسم العميل على الأقل',
@@ -119,20 +119,22 @@ class _StartProductionSessionScreenState
     setState(() => _isLoading = true);
 
     try {
-      // ✅ التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة
-      final liveBoxCheck = Hive.isBoxOpen('flexo_live_sessions')
-          ? Hive.box<LiveSession>('flexo_live_sessions')
-          : await Hive.openBox<LiveSession>('flexo_live_sessions');
+      // ✅ التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة (فقط للبدء الفوري)
+      if (!isScheduled) {
+        final liveBoxCheck = Hive.isBoxOpen('flexo_live_sessions')
+            ? Hive.box<LiveSession>('flexo_live_sessions')
+            : await Hive.openBox<LiveSession>('flexo_live_sessions');
 
-      final isAlreadyRunning = liveBoxCheck.values
-          .any((s) => s.machineName == _selectedMachine && s.isRunning);
+        final isAlreadyRunning = liveBoxCheck.values
+            .any((s) => s.machineName == _selectedMachine && s.isRunning);
 
-      if (isAlreadyRunning) {
-        UIUtils.showInfoSnackBar(
-          message: 'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
-          backgroundColor: Colors.red,
-        );
-        return;
+        if (isAlreadyRunning) {
+          UIUtils.showInfoSnackBar(
+            message: 'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
+            backgroundColor: Colors.red,
+          );
+          return;
+        }
       }
 
       final sessionId = const Uuid().v4();
@@ -171,7 +173,7 @@ class _StartProductionSessionScreenState
         startTime: ServerTimeService.nowUtc,
         downtimeIntervals: [],
         lastStateChange: ServerTimeService.nowUtc,
-        isRunning: true,
+        isRunning: isScheduled ? false : true,
         dimensions: () {
           final d = Map<String, dynamic>.from(
               widget.initialData?['dimensions'] ?? {});
@@ -194,6 +196,7 @@ class _StartProductionSessionScreenState
         department: 'production_line',
         shift: _selectedShift,
         paperLayers: layersList,
+        status: isScheduled ? 'scheduled' : 'pending',
       );
 
       // حفظ في صندوق جلسات التشغيل
@@ -206,24 +209,29 @@ class _StartProductionSessionScreenState
         await Hive.box<LiveSession>('live_sessions').put(sessionId, session);
       }
 
-      // إرسال لقائمة المزامنة
-      await SyncService.instance.pushToQueue(
-        'live_sessions',
-        session.toJson(),
-        operation: 'upsert',
-      );
+      // للجلسات الفورية: الإرسال لقائمة المزامنة
+      // للجلسات المجدولة: لا نرسل للمزامنة السحابية بعد
+      if (!isScheduled) {
+        await SyncService.instance.pushToQueue(
+          'live_sessions',
+          session.toJson(),
+          operation: 'upsert',
+        );
+      }
 
       if (mounted) {
         UIUtils.showInfoSnackBar(
-          message: '⚡ تم بدء تشغيل خط الإنتاج بنجاح ($_selectedShift)',
-          backgroundColor: Colors.green,
+          message: isScheduled
+              ? '✅ تم جدولة الأوردر محلياً'
+              : '⚡ تم بدء تشغيل خط الإنتاج بنجاح (\$_selectedShift)',
+          backgroundColor: isScheduled ? Colors.blue : Colors.green,
         );
         Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
         UIUtils.showInfoSnackBar(
-          message: 'حدث خطأ أثناء بدء الجلسة: $e',
+          message: 'حدث خطأ أثناء بدء الجلسة: \$e',
           backgroundColor: Colors.red,
         );
       }
@@ -716,33 +724,70 @@ class _StartProductionSessionScreenState
   }
 
   Widget _buildSubmitButton(ThemeData theme) {
-    return SizedBox(
-      height: 52,
-      child: ElevatedButton.icon(
-        style: ElevatedButton.styleFrom(
-          backgroundColor: Colors.green.shade600,
-          foregroundColor: Colors.white,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(14),
-          ),
-          elevation: 3,
-        ),
-        onPressed: _isLoading ? null : _startSession,
-        icon: _isLoading
-            ? const SizedBox(
-                width: 22,
-                height: 22,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2.5,
-                  color: Colors.white,
+    return Column(
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.blue.shade600,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 3,
                 ),
-              )
-            : const Icon(Icons.play_arrow, size: 26),
-        label: Text(
-          _isLoading ? 'جاري بدء الجلسة...' : 'بدء الجلسة الحية الآن ⚡',
-          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                onPressed: _isLoading ? null : () => _saveSession(isScheduled: true),
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.schedule, size: 24),
+                label: Text(
+                  _isLoading ? 'جاري الجدولة...' : 'جدولة ⏰',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.green.shade600,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  elevation: 3,
+                ),
+                onPressed: _isLoading ? null : () => _saveSession(isScheduled: false),
+                icon: _isLoading
+                    ? const SizedBox(
+                        width: 22,
+                        height: 22,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.play_arrow, size: 26),
+                label: Text(
+                  _isLoading ? 'جاري بدء الجلسة...' : 'بدء التشغيل الآن ⚡',
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                ),
+              ),
+            ),
+          ],
         ),
-      ),
+      ],
     );
   }
 }

@@ -6,6 +6,8 @@ import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/models/live_session.dart';
 import 'package:uuid/uuid.dart';
 import 'package:smart_sheet/services/sync_service.dart';
+import 'package:smart_sheet/services/server_time_service.dart';
+
 
 class StartStapleJobScreen extends StatefulWidget {
   final Map<String, dynamic>? initialData;
@@ -50,8 +52,7 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
     _orderNumberController.dispose();
     super.dispose();
   }
-
-  Future<void> _startJob() async {
+  Future<void> _saveSession({required bool isScheduled}) async {
     if (!_formKey.currentState!.validate()) return;
 
     setState(() {
@@ -59,28 +60,30 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
     });
 
     try {
-      // ✅ التحقق الأوفلاين من وجود جلسة تعمل لنفس الماكينة وفي نفس القسم
-      final liveBoxCheck = Hive.isBoxOpen('flexo_live_sessions')
-          ? Hive.box<LiveSession>('flexo_live_sessions')
-          : await Hive.openBox<LiveSession>('flexo_live_sessions');
+      // ✅ التحقق من وجود جلسة قيد التشغيل لنفس الماكينة (فقط للبدء الفوري)
+      if (!isScheduled) {
+        final liveBoxCheck = Hive.isBoxOpen('flexo_live_sessions')
+            ? Hive.box<LiveSession>('flexo_live_sessions')
+            : await Hive.openBox<LiveSession>('flexo_live_sessions');
 
-      final isAlreadyRunning = liveBoxCheck.values.any((s) =>
-          s.machineName == _selectedMachine &&
-          s.isRunning &&
-          s.department == 'staples');
+        final isAlreadyRunning = liveBoxCheck.values.any((s) =>
+            s.machineName == _selectedMachine &&
+            s.isRunning &&
+            s.department == 'staples');
 
-      if (isAlreadyRunning) {
-        if (mounted) {
-          setState(() => _isLoading = false);
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى'),
-              backgroundColor: Colors.red,
-            ),
-          );
+        if (isAlreadyRunning) {
+          if (mounted) {
+            setState(() => _isLoading = false);
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى'),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+          return;
         }
-        return;
       }
 
       final String? deviceId = Hive.isBoxOpen('settings')
@@ -98,10 +101,10 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
         productCode: _itemCodeController.text,
         orderNumber: _orderNumberController.text,
         technicianName: _selectedTechnician!,
-        startTime: DateTime.now(),
+        startTime: ServerTimeService.nowUtc,
         downtimeIntervals: [],
-        lastStateChange: DateTime.now(),
-        crewMembers: _selectedCrewMembers,
+        lastStateChange: ServerTimeService.nowUtc,
+        crewMembers: _selectedCrewMembers.isNotEmpty ? _selectedCrewMembers : null,
         department: 'staples',
         dimensions: () {
           final d = Map<String, dynamic>.from(
@@ -120,6 +123,8 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
         createdByDeviceId: deviceId,
         factoryId: factoryId,
         technicianId: PermissionHelper.currentWorker?.id,
+        status: isScheduled ? 'scheduled' : 'pending',
+        isRunning: isScheduled ? false : true,
       );
 
       await _saveNewMachineIfNeeded(_selectedMachine ?? '');
@@ -131,34 +136,38 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
         await Hive.box<LiveSession>('live_sessions').put(session.id, session);
       }
 
-      await SyncService.instance.pushToQueue(
-        'live_sessions',
-        session.toJson(),
-        operation: 'upsert',
-      );
+      // للجلسات الفورية: الإرسال لقائمة المزامنة
+      // للجلسات المجدولة: لا نرسل للمزامنة السحابية بعد
+      if (!isScheduled) {
+        await SyncService.instance.pushToQueue(
+          'live_sessions',
+          session.toJson(),
+          operation: 'upsert',
+        );
+      }
+
+      if (mounted) {
+        setState(() => _isLoading = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(isScheduled
+                ? '✅ تم جدولة الأوردر محلياً'
+                : 'تم بدء التشغيل بنجاح! ⚡'),
+            backgroundColor: isScheduled ? Colors.blue : Colors.green,
+          ),
+        );
+        Navigator.pop(context, true);
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _isLoading = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('حدث خطأ أثناء بدء الجلسة: $e')),
+          const SnackBar(content: Text('حدث خطأ: ')),
         );
       }
-      return;
-    }
-
-    if (mounted) {
-      setState(() {
-        _isLoading = false;
-      });
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('تم بدء التشغيل بنجاح! ⚡'),
-          backgroundColor: Colors.green,
-        ),
-      );
-      Navigator.pop(context);
     }
   }
+
 
   Future<void> _saveNewMachineIfNeeded(String machineName) async {
     if (machineName.isEmpty) return;
@@ -550,34 +559,69 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                           setState(() => _selectedTechnician = val),
                     ),
                     _buildCrewMembersSelector(),
-                    SizedBox(
-                      height: 55,
-                      child: ElevatedButton.icon(
-                        onPressed: _isLoading ? null : _startJob,
-                        icon: _isLoading
-                            ? const SizedBox.shrink()
-                            : const Icon(Icons.flash_on, size: 28),
-                        label: _isLoading
-                            ? const SizedBox(
-                                width: 24,
-                                height: 24,
-                                child: CircularProgressIndicator(
-                                    color: Colors.white, strokeWidth: 2),
-                              )
-                            : const Text(
-                                'ابدأ التشغيل الآن ⚡',
-                                style: TextStyle(
-                                    fontSize: 20, fontWeight: FontWeight.bold),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _isLoading ? null : () => _saveSession(isScheduled: true),
+                            icon: _isLoading
+                                ? const SizedBox.shrink()
+                                : const Icon(Icons.schedule, size: 24),
+                            label: _isLoading
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                        color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Text(
+                                    'جدولة ⏰',
+                                    style: TextStyle(
+                                        fontSize: 18, fontWeight: FontWeight.bold),
+                                  ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.blue.shade600,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
                               ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.green.shade600,
-                          foregroundColor: Colors.white,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                              elevation: 4,
+                            ),
                           ),
-                          elevation: 4,
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton.icon(
+                            onPressed: _isLoading ? null : () => _saveSession(isScheduled: false),
+                            icon: _isLoading
+                                ? const SizedBox.shrink()
+                                : const Icon(Icons.flash_on, size: 28),
+                            label: _isLoading
+                                ? const SizedBox(
+                                    width: 24,
+                                    height: 24,
+                                    child: CircularProgressIndicator(
+                                        color: Colors.white, strokeWidth: 2),
+                                  )
+                                : const Text(
+                                    'ابدأ التشغيل الآن ⚡',
+                                    style: TextStyle(
+                                        fontSize: 18, fontWeight: FontWeight.bold),
+                                  ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: Colors.green.shade600,
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                              elevation: 4,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

@@ -135,19 +135,38 @@ mixin ProductionSync on SyncServiceBase {
           ? Hive.box<LiveSession>('flexo_live_sessions')
           : await Hive.openBox<LiveSession>('flexo_live_sessions');
 
+      // ✅ الحفاظ على الجلسات المجدولة محلياً قبل المسح
+      final scheduledSessions = <dynamic, LiveSession>{};
+      for (var i = 0; i < liveSessionsBox.length; i++) {
+        final session = liveSessionsBox.getAt(i);
+        if (session != null && session.status == 'scheduled') {
+          scheduledSessions[session.id] = session;
+        }
+      }
+
       final Map<dynamic, LiveSession> sessionsMap = {};
       final now = DateTime.now();
 
       for (final record in liveSessionsResponse) {
         final session = LiveSession.fromJson(record);
         // ✅ استبعاد الجلسات التي مر عليها أكثر من 24 ساعة (Ghost Sessions)
+        // لكن نحافظ على الجلسات المجدولة (status == 'scheduled') دائماً
         final sessionAge =
             now.toUtc().difference(session.startTime.toUtc()).abs();
-        if (sessionAge.inHours < 24) {
+        if (session.status == 'scheduled' || sessionAge.inHours < 24) {
           sessionsMap[session.id] = session;
         } else {
           debugPrint(
               '🧹 ProductionSync: تجاهل جلسة Ghost للماكينة: ${session.machineName}');
+        }
+      }
+
+      // دمج الجلسات المجدولة المحلية مع ما جاء من السحابة (الأولوية للسحابة للجلسات النشطة)
+      for (var key in scheduledSessions.keys) {
+        if (!sessionsMap.containsKey(key)) {
+          sessionsMap[key] = scheduledSessions[key]!;
+          debugPrint(
+              '💾 ProductionSync: تم الحفاظ على جلسة مجدولة محلية: ${scheduledSessions[key]!.machineName}');
         }
       }
 
@@ -165,7 +184,7 @@ mixin ProductionSync on SyncServiceBase {
       }
       debugPrint(
         '✅ ProductionSync: تم استرجاع ${sessionsMap.length} جلسة نشطة '
-        '(من إجمالي ${liveSessionsResponse.length}).',
+        '(من إجمالي ${liveSessionsResponse.length}) + ${scheduledSessions.length} مجدولة محفوظة.',
       );
     } catch (e) {
       debugPrint('❌ ProductionSync._initLiveSessions: $e');

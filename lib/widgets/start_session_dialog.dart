@@ -71,6 +71,134 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
     super.dispose();
   }
 
+  Future<void> _saveSession({required bool isScheduled}) async {
+    if (selectedMachine == null || clientController.text.isEmpty) {
+      UIUtils.showInfoSnackBar(
+          message: 'يرجى ملء البيانات الأساسية',
+          backgroundColor: Colors.orange);
+      return;
+    }
+
+    // ✅ التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة (فقط للبدء الفوري)
+    if (!isScheduled) {
+      final liveBoxCheck =
+          Hive.isBoxOpen('flexo_live_sessions')
+              ? Hive.box<LiveSession>('flexo_live_sessions')
+              : await Hive.openBox<LiveSession>('flexo_live_sessions');
+
+      final isAlreadyRunning = liveBoxCheck.values.any((s) =>
+          s.machineName == selectedMachine && s.isRunning);
+
+      if (isAlreadyRunning) {
+        UIUtils.showInfoSnackBar(
+            message:
+                'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
+            backgroundColor: Colors.red);
+        return;
+      }
+    }
+
+    // 1. توليد ID فريد للمزامنة
+    final sessionId = const Uuid().v4();
+    final fId = await SupabaseManager.getFactoryId();
+    final deviceId = await DeviceManager.getDeviceId();
+
+    String? techId = PermissionHelper.currentWorker?.id;
+    if (techId == null && Hive.isBoxOpen('workers')) {
+      try {
+        techId = Hive.box<Worker>('workers')
+            .values
+            .firstWhere(
+              (w) =>
+                  !w.isTerminated &&
+                  w.status != 'terminated' &&
+                  w.name.trim().toLowerCase() ==
+                      techController.text.trim().toLowerCase(),
+            )
+            .id;
+      } catch (_) {}
+    }
+    if (techId == null && Hive.isBoxOpen('workers_flexo')) {
+      try {
+        techId = Hive.box<Worker>('workers_flexo')
+            .values
+            .firstWhere(
+              (w) =>
+                  !w.isTerminated &&
+                  w.status != 'terminated' &&
+                  w.name.trim().toLowerCase() ==
+                      techController.text.trim().toLowerCase(),
+            )
+            .id;
+      } catch (_) {}
+    }
+
+    // 2. إنشاء كائن الجلسة الحية
+    final session = LiveSession(
+      id: sessionId,
+      machineName: selectedMachine!,
+      clientName: clientController.text.trim(),
+      productName: productController.text.trim(),
+      productCode: productCodeController.text.trim(),
+      orderNumber: orderNumberController.text.trim(),
+      technicianName: techController.text.trim(),
+      startTime: ServerTimeService.nowUtc,
+      downtimeIntervals: [],
+      lastStateChange: ServerTimeService.nowUtc,
+      dimensions: () {
+        final d = Map<String, dynamic>.from(
+            widget.initialData?['dimensions'] ?? {});
+        d['notes'] = notesController.text.trim();
+        d['product_state'] = _productState;
+        d['productState'] = _productState;
+        return d;
+      }(),
+      isSheet: widget.initialData?['isSheet'] ?? false,
+      imagePaths: List<String>.from(
+          widget.initialData?['imagePaths'] ?? []),
+      factoryId: fId,
+      createdByDeviceId: deviceId,
+      technicianId: techId,
+      department: widget.department,
+      formNumber:
+          formNumberController.text.trim().isNotEmpty
+              ? formNumberController.text.trim()
+              : null,
+      crewMembers: selectedCrewMembers.isNotEmpty
+          ? selectedCrewMembers
+          : null,
+      status: isScheduled ? 'scheduled' : 'pending',
+      isRunning: isScheduled ? false : true,
+    );
+
+    // 3. الحفظ المحلي في Hive
+    final liveBox = Hive.isBoxOpen('flexo_live_sessions')
+        ? Hive.box<LiveSession>('flexo_live_sessions')
+        : await Hive.openBox<LiveSession>('flexo_live_sessions');
+    await liveBox.put(sessionId, session);
+
+    // 4. للجلسات الفورية: الإرسال لقائمة المزامنة
+    // للجلسات المجدولة: لا نرسل للمزامنة السحابية بعد (سيتم عند البدء الفعلي)
+    if (!isScheduled) {
+      await SyncService.instance.pushToQueue(
+        'live_sessions',
+        session.toJson(),
+        operation: 'upsert',
+      );
+    }
+
+    if (mounted) {
+      Navigator.pop(context, true);
+      UIUtils.showInfoSnackBar(
+        message: isScheduled
+            ? '✅ تم جدولة الأوردر محلياً'
+            : '✅ تم بدء التشغيل بنجاح',
+        backgroundColor: isScheduled ? Colors.blue : Colors.green,
+        icon: isScheduled ? Icons.schedule : Icons.play_arrow,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -258,131 +386,44 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
                       _buildCrewMembersSelector(),
                     ],
                     const SizedBox(height: 24),
-                    ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 16),
-                        backgroundColor: Colors.green,
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16)),
-                      ),
-                      onPressed: () async {
-                        if (selectedMachine == null ||
-                            clientController.text.isEmpty) {
-                          UIUtils.showInfoSnackBar(
-                              message: 'يرجى ملء البيانات الأساسية',
-                              backgroundColor: Colors.orange);
-                          return;
-                        }
-
-                        // ✅ التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة
-                        final liveBoxCheck =
-                            Hive.isBoxOpen('flexo_live_sessions')
-                                ? Hive.box<LiveSession>('flexo_live_sessions')
-                                : await Hive.openBox<LiveSession>(
-                                    'flexo_live_sessions');
-
-                        final isAlreadyRunning = liveBoxCheck.values.any((s) =>
-                            s.machineName == selectedMachine && s.isRunning);
-
-                        if (isAlreadyRunning) {
-                          UIUtils.showInfoSnackBar(
-                              message:
-                                  'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
-                              backgroundColor: Colors.red);
-                          return;
-                        }
-
-                        // 1. توليد ID فريد للمزامنة
-                        final sessionId = const Uuid().v4();
-                        final fId = await SupabaseManager.getFactoryId();
-                        final deviceId = await DeviceManager.getDeviceId();
-
-String? techId = PermissionHelper.currentWorker?.id;
-                        if (techId == null && Hive.isBoxOpen('workers')) {
-                          try {
-                            techId = Hive.box<Worker>('workers')
-                                .values
-                                .firstWhere(
-                                  (w) =>
-                                      !w.isTerminated &&
-                                      w.status != 'terminated' &&
-                                      w.name.trim().toLowerCase() ==
-                                          techController.text.trim().toLowerCase(),
-                                )
-                                .id;
-                          } catch (_) {}
-                        }
-                        if (techId == null && Hive.isBoxOpen('workers_flexo')) {
-                          try {
-                            techId = Hive.box<Worker>('workers_flexo')
-                                .values
-                                .firstWhere(
-                                  (w) =>
-                                      !w.isTerminated &&
-                                      w.status != 'terminated' &&
-                                      w.name.trim().toLowerCase() ==
-                                          techController.text.trim().toLowerCase(),
-                                )
-                                .id;
-                          } catch (_) {}
-                        }
-
-                        // 2. إنشاء كائن الجلسة الحية
-                        final session = LiveSession(
-                          id: sessionId,
-                          machineName: selectedMachine!,
-                          clientName: clientController.text.trim(),
-                          productName: productController.text.trim(),
-                          productCode: productCodeController.text.trim(),
-                          orderNumber: orderNumberController.text.trim(),
-                          technicianName: techController.text.trim(),
-                          startTime: ServerTimeService.nowUtc,
-                          downtimeIntervals: [],
-                          lastStateChange: ServerTimeService.nowUtc,
-                          dimensions: () {
-                            final d = Map<String, dynamic>.from(
-                                widget.initialData?['dimensions'] ?? {});
-                            d['notes'] = notesController.text.trim();
-                            d['product_state'] = _productState;
-                            d['productState'] = _productState;
-                            return d;
-                          }(),
-                          isSheet: widget.initialData?['isSheet'] ?? false,
-                          imagePaths: List<String>.from(
-                              widget.initialData?['imagePaths'] ?? []),
-                          factoryId: fId, // استخدام معرف المصنع الحقيقي
-                          createdByDeviceId: deviceId,
-                          technicianId: techId,
-                          department: widget.department,
-                          formNumber:
-                              formNumberController.text.trim().isNotEmpty
-                                  ? formNumberController.text.trim()
-                                  : null,
-                          crewMembers: selectedCrewMembers.isNotEmpty
-                              ? selectedCrewMembers
-                              : null,
-                        );
-
-                        // 3. الحفظ المحلي في Hive (لتحديث الواجهة فوراً)
-                        final liveBox = Hive.isBoxOpen('flexo_live_sessions')
-                            ? Hive.box<LiveSession>('flexo_live_sessions')
-                            : await Hive.openBox<LiveSession>(
-                                'flexo_live_sessions');
-                        await liveBox.put(sessionId, session);
-
-                        // 4. الإرسال لقائمة المزامنة (ليرسل للسحابة والديسك توب)
-                        await SyncService.instance.pushToQueue(
-                          'live_sessions',
-                          session.toJson(),
-                          operation: 'upsert',
-                        );
-
-                        if (context.mounted) Navigator.pop(context, true);
-                      },
-                      child: const Text('ابدأ التشغيل الآن ⚡',
-                          style: TextStyle(
-                              fontSize: 16, fontWeight: FontWeight.bold)),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              backgroundColor: Colors.blue,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                            ),
+                            onPressed: () async {
+                              await _saveSession(isScheduled: true);
+                            },
+                            child: const Text('جدولة ⏰',
+                                style: TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              backgroundColor: Colors.green,
+                              foregroundColor: Colors.white,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                            ),
+                            onPressed: () async {
+                              await _saveSession(isScheduled: false);
+                            },
+                            child: const Text('ابدأ التشغيل الآن ⚡',
+                                style: TextStyle(
+                                    fontSize: 16, fontWeight: FontWeight.bold)),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),
