@@ -95,16 +95,25 @@ class WorkersScreen extends StatelessWidget {
     // إغلاق الإجراءات المؤقتة القديمة في الخلفية
     Worker.autoCloseHourlyActionsGlobal();
 
-    // إذا كان قسم المنتهية خدمتهم، حصر الوصول على Admin / HR فقط
+    // صلاحيات صفحة "المنتهية خدمتهم"
+    final bool isAdminOrFactoryAdmin = AuthHelper.isAdminOrFactoryAdmin;
+    final bool isHR = AuthHelper.currentUserIsHR();
+    final bool isSupervisor = AuthHelper.currentUserIsSupervisor();
+    final String? viewerDept = AuthHelper.currentUserDepartment;
+    // مشاهدة فقط لرئيس/مشرف القسم على منتهية خدمة قسمه (وليس للأدمن/HR الذين يمتلكون وصولاً كاملاً)
+    final bool terminatedPageReadOnly =
+        !isAdminOrFactoryAdmin && !isHR && isSupervisor && viewerDept == filterDept;
+
+    // إذا كان قسم المنتهية خدمتهم، حصر العرض على Admin / HR (كامل) ورئيس القسم (مشاهدة فقط لقسمه)
     if (isTerminatedSection &&
-        !AuthHelper.currentUserCanManageTerminated(filterDept ?? '', 'canEditWorker')) {
+        !AuthHelper.currentUserCanViewTerminated(filterDept ?? '')) {
       return Scaffold(
         appBar: AppBar(title: Text("🚫 $departmentTitle")),
         body: const Center(
           child: Padding(
             padding: EdgeInsets.all(20.0),
             child: Text(
-              "⛔ غير مسموح لك بالوصول إلى قسم المنتهية خدمتهم.\nهذا القسم محصور على مسؤول النظام (Admin) وإدارة الموارد البشرية (HR) فقط.",
+              "⛔ غير مسموح لك بالوصول إلى قسم المنتهية خدمتهم.\nهذا القسم محصور على مسؤول النظام (Admin) وإدارة الموارد البشرية (HR) ورؤساء الأقسام (مشاهدة قسمهم فقط).",
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.red),
             ),
@@ -141,8 +150,8 @@ class WorkersScreen extends StatelessWidget {
             ValueListenableBuilder<Box<Worker>>(
               valueListenable: box.listenable(),
               builder: (context, _, __) {
-                if (!AuthHelper.currentUserCanManageTerminated(
-                    filterDept ?? '', 'canEditWorker')) {
+                if (!AuthHelper.currentUserCanViewTerminated(
+                    filterDept ?? '')) {
                   return const SizedBox.shrink();
                 }
                 final terminatedCount = box.values
@@ -219,7 +228,14 @@ class WorkersScreen extends StatelessWidget {
                         workerBox: box, filterDepartment: filterDept),
                   Expanded(
                       child:
-                          WorkerList(box: box, filterDepartment: filterDept, isTerminatedSection: isTerminatedSection)),
+                          WorkerList(
+                            box: box,
+                            filterDepartment: filterDept,
+                            isTerminatedSection: isTerminatedSection,
+                            isReadOnly: terminatedPageReadOnly,
+                            viewerDepartment: viewerDept,
+                          ),
+                      ),
                 ],
               ),
             ),

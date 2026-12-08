@@ -16,12 +16,16 @@ class WorkerList extends StatelessWidget {
   final Box<Worker> box; // ✅ إضافة الحقل
   final String? filterDepartment; // ✅ تصفية حية حسب القسم
   final bool isTerminatedSection; // ✅ قسم المنتهية خدمتهم
+  final bool isReadOnly; // ✅ مشاهدة فقط (رئيس/مشرف قسم على منتهية خدمة قسمه)
+  final String? viewerDepartment; // ✅ قسم المشاهد (لتصفية منتهية خدمته في وضع القراءة فقط)
 
   const WorkerList({
     super.key,
     required this.box,
     this.filterDepartment,
     this.isTerminatedSection = false,
+    this.isReadOnly = false,
+    this.viewerDepartment,
   });
 
   @override
@@ -31,7 +35,14 @@ class WorkerList extends StatelessWidget {
       builder: (context, Box<Worker> box, _) {
         final allWorkers = box.values.toList();
         final filteredWorkers = isTerminatedSection
-            ? allWorkers.where((w) => w.isTerminated).toList()
+            ? allWorkers.where((w) {
+                if (isReadOnly && viewerDepartment != null) {
+                  // رئيس/مشرف قسم: يشاهد فقط منتهية خدمة قسمه
+                  return w.isTerminated && w.department == viewerDepartment;
+                }
+                // أدمن / HR: جميع المنتهية خدمتهم
+                return w.isTerminated;
+              }).toList()
             : filterDepartment == null
                 ? allWorkers.where((w) => !w.isTerminated).toList()
                 : allWorkers
@@ -51,17 +62,19 @@ class WorkerList extends StatelessWidget {
           itemBuilder: (context, index) {
             final worker = filteredWorkers[index];
             // ✅ فحص RBAC لكل عامل بناءً على قسمه الفعلي — يمنع التعديل/الحذف على عمال أقسام أخرى
-            final canEdit = AuthHelper.currentUserCanManageWorkers(
-                worker.department, 'canEditWorker');
-            final canDelete = AuthHelper.currentUserCanManageWorkers(
-                worker.department, 'canDeleteWorker');
-            final canManageTerminated =
-                AuthHelper.currentUserCanManageTerminated(
-                    worker.department, 'canEditWorker');
+            // في وضع القراءة فقط (رئيس/مشرف قسم) تُعطّل كل إجراءات التعديل تمامًا
+            final bool canEditWorker =
+                !isReadOnly && AuthHelper.currentUserCanManageWorkers(worker.department, 'canEditWorker');
+            final bool canDeleteWorker =
+                !isReadOnly && AuthHelper.currentUserCanManageWorkers(worker.department, 'canDeleteWorker');
+            // تعديل المنتهية خدمتهم (إنهاء/إعادة تعيين/نقل/تعديل تاريخ) محصور على الأدمن و HR فقط
+            final bool canManageTerminated =
+                !isReadOnly &&
+                AuthHelper.currentUserCanManageTerminated(worker.department, 'canEditWorker');
             return WorkerCard(
               worker: worker,
               isTerminatedSection: isTerminatedSection,
-              onEdit: canEdit
+              onEdit: canEditWorker
                   ? () => WorkerForm.show(
                         context,
                         existingWorker: worker,
@@ -69,7 +82,7 @@ class WorkerList extends StatelessWidget {
                         defaultDepartment: filterDepartment,
                       )
                   : null,
-              onDelete: canDelete
+              onDelete: canDeleteWorker
                   ? () {
                       final hiveKey = worker.key;
                       final syncId = worker.syncId ?? hiveKey.toString();

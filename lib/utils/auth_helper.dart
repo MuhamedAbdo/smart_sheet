@@ -31,7 +31,15 @@ class AuthHelper {
   /// هل المستخدم الحالي هو السوبر أدمن أو مدير المصنع؟
   static bool get isSuperAdmin =>
       (_currentEmail?.toLowerCase().trim() ==
-      _superAdminEmail.toLowerCase().trim()) || PermissionHelper.isFactoryAdmin;
+          _superAdminEmail.toLowerCase().trim()) ||
+      PermissionHelper.isFactoryAdmin;
+
+  /// هل المستخدم الحالي أدمن / مدير مصنع (FactoryAdmin) — يملك صلاحية الإدارة الكاملة.
+  static bool get isAdminOrFactoryAdmin =>
+      isSuperAdmin || PermissionHelper.isFactoryAdmin;
+
+  /// قسم المستخدم الحالي من سجل Worker (كود القسم مثل 'hr', 'flexo' ...)
+  static String? get currentUserDepartment => currentWorker?.department;
 
   /// سجل Worker المقابل للمستخدم الحالي (null إذا لم يُسجّل دخول أو لم يُعثر عليه)
   static Worker? get currentWorker {
@@ -183,33 +191,68 @@ class AuthHelper {
   }
 
   // ─────────────────────────────────────────────────────────────────────────
-  //  صلاحيات إدارة المنتهية خدمتهم (Admin / HR فقط)
+  //  صلاحيات إدارة المنتهية خدمتهم
   // ─────────────────────────────────────────────────────────────────────────
 
+  /// هل المستخدم الحالي من الموارد البشرية (HR)؟
+  /// يُعرَف عبر القسم (كود 'hr' أو المسمى العربي الذي يحتوي "موارد بشرية")
+  /// أو عبر الوظيفة ("مدير موارد بشرية" / "أخصائي موارد بشرية" / "شؤون عاملين").
+  static bool currentUserIsHR() {
+    final user = currentWorker;
+    if (user == null) return false;
+    final dept = user.department.trim().toLowerCase();
+    final job = user.job.trim().toLowerCase();
+    if (dept == 'hr') return true;
+    if (dept.contains('موارد بشرية')) return true;
+    if (job.contains('موارد بشرية') || job.contains('شؤون عاملين')) {
+      return true;
+    }
+    return false;
+  }
+
+  /// هل المستخدم الحالي رئيس قسم / مشرف (للنطاقsection-based)؟
+  static bool currentUserIsSupervisor() {
+    final user = currentWorker;
+    if (user == null) return false;
+    final job = user.job.trim().toLowerCase();
+    return job.contains('مشرف') || job.contains('رئيس قسم');
+  }
+
   /// التحقق من صلاحية المستخدم الحالي لإدارة عمال المنتهية خدمتهم
-  /// (إنهاء خدمة، إعادة تعيين، نقل بين أقسام).
-  /// يُسمح فقط لـ SuperAdmin / FactoryAdmin أو لمستخدم قسم الموارد البشرية (hr)
-  /// الذي يملك الصلاحية الأساسية المناسبة.
+  /// (إنهاء خدمة، إعادة تعيين، نقل بين أقسام، تعديل تاريخ الإنهاء، حذف).
+  /// يُسمح فقط للأدمن / مدير المصنع / أعضاء الموارد البشرية (HR) فقط.
   static bool currentUserCanManageTerminated(
     String targetWorkerDepartment,
     String action,
   ) {
     if (PermissionHelper.isSuspended) return false;
-    if (isSuperAdmin || PermissionHelper.isFactoryAdmin) return true;
+    if (isAdminOrFactoryAdmin) return true;
     final user = currentWorker;
     if (user == null) return false;
     // التحقق الأساسي من الصلاحية المطلوبة
     final bool basePermission = _getWorkerPermission(user, action);
     if (!basePermission) return false;
-    // قسم الموارد البشرية → صلاحية شاملة على كل المصنع
-    if (user.department == 'hr') {
+    // الموارد البشرية فقط — صلاحية شاملة على كل الأقسام
+    if (currentUserIsHR()) return true;
+    // رئيس القسم / المشرف لا يملك تعديل المنتهية خدمتهم (مشاهدة فقط)
+    return false;
+  }
+
+  /// صلاحية العرض (Read) على صفحة "المنتهية خدمتهم" للقسم [targetDepartment].
+  /// - الأدمن / مدير المصنع / HR: عرض كل المنتهية خدمتهم في جميع الأقسام.
+  /// - رئيس / مشرف القسم: عرض منتهية خدمة قسمه فقط (مشاهدة فقط، ללא تعديل).
+  static bool currentUserCanViewTerminated(String targetDepartment) {
+    if (PermissionHelper.isSuspended) return false;
+    if (isAdminOrFactoryAdmin) return true;
+    final user = currentWorker;
+    if (user == null) return false;
+    // الموارد البشرية — عرض شامل على كل المصنع
+    if (currentUserIsHR()) return true;
+    // رئيس / مشرف قسم — عرض منتهية خدمة قسمه فقط
+    if (currentUserIsSupervisor() &&
+        user.department == targetDepartment) {
       return true;
     }
-    // الإدارة المحلية — قسمه فقط
-    if (user.department == targetWorkerDepartment) {
-      return true;
-    }
-    // قسم مختلف وغير HR → false
     return false;
   }
 
