@@ -903,6 +903,40 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
+  Future<void> _replaceImage(int index) async {
+    setState(() => _isProcessing = true);
+    dynamic newImage;
+    try {
+      if (!kIsWeb && Platform.isAndroid) {
+        final ImagePicker picker = ImagePicker();
+        final XFile? image =
+            await picker.pickImage(source: ImageSource.gallery);
+        if (image != null) newImage = File(image.path);
+      } else {
+        final FilePickerResult? result = await FilePicker.platform.pickFiles(
+          type: FileType.image,
+          allowMultiple: false,
+        );
+        if (result != null &&
+            result.files.isNotEmpty &&
+            result.files.first.path != null) {
+          newImage = File(result.files.first.path!);
+        }
+      }
+    } catch (e) {
+      debugPrint("Error replacing image: $e");
+    }
+    if (newImage != null && mounted) {
+      final oldImage = _capturedImages[index];
+      if (oldImage is String && oldImage.startsWith('http')) {
+        _pendingImageDeletions.add(oldImage);
+      }
+      setState(() => _capturedImages[index] = newImage);
+    } else if (mounted) {
+      setState(() => _isProcessing = false);
+    }
+  }
+
   // ignore: unused_element — محجوب مؤقتاً مع واجهة العميل المبسطة
   void _calculateSheet() {
     if (_processType != "تفصيل" || isAddingClientOnly) return;
@@ -1129,6 +1163,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                               },
                             );
                           },
+                          onReplaceImage: (index) => _replaceImage(index),
                         ),
 
                         const SizedBox(height: 16),

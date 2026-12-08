@@ -148,6 +148,50 @@ class _MaintenanceFormState extends State<MaintenanceForm> {
     }
   }
 
+  Future<void> _replaceImage(int index) async {
+    setState(() => _isProcessing = true);
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final imageDir = Directory('${appDir.path}/images');
+      if (!await imageDir.exists()) {
+        await imageDir.create(recursive: true);
+      }
+
+      String? newPath;
+      if (!kIsWeb && Platform.isAndroid) {
+        final ImagePicker picker = ImagePicker();
+        final XFile? image = await picker.pickImage(source: ImageSource.gallery);
+        if (image != null) {
+          final String fileName =
+              'IMG_${DateTime.now().millisecondsSinceEpoch}_${image.name}';
+          final targetPath = '${imageDir.path}/$fileName';
+          newPath = (await File(image.path).copy(targetPath)).path;
+        }
+      } else {
+        final FilePickerResult? result = await FilePicker.platform.pickFiles(
+          type: FileType.image,
+          allowMultiple: false,
+        );
+        if (result != null &&
+            result.files.isNotEmpty &&
+            result.files.first.path != null) {
+          final String fileName =
+              'IMG_${DateTime.now().millisecondsSinceEpoch}_${result.files.first.name}';
+          final targetPath = '${imageDir.path}/$fileName';
+          newPath = (await File(result.files.first.path!).copy(targetPath)).path;
+        }
+      }
+
+      if (newPath != null && mounted) {
+        setState(() => _imagePaths[index] = newPath!);
+      }
+    } catch (e) {
+      debugPrint("Error replacing image: $e");
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
+    }
+  }
+
   Future<void> _saveRecord() async {
     if (machineController.text.trim().isEmpty) {
       UIUtils.showInfoSnackBar(
@@ -255,6 +299,7 @@ class _MaintenanceFormState extends State<MaintenanceForm> {
                     onPickGallery: () => _pickImages(ImageSource.gallery),
                     onRemoveImage: (index) =>
                         setState(() => _imagePaths.removeAt(index)),
+                    onReplaceImage: (index) => _replaceImage(index),
                   ),
                   const SizedBox(height: 100),
                 ],

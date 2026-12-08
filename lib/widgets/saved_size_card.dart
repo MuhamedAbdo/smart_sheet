@@ -1,11 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:path_provider/path_provider.dart';
-import 'package:http/http.dart' as http;
-import 'package:intl/intl.dart';
-import 'package:file_picker/file_picker.dart';
 import 'package:smart_sheet/widgets/full_screen_image_page.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
@@ -408,30 +404,6 @@ class SavedSizeCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                    Positioned(
-                      top: 2,
-                      right: 2,
-                      child: Material(
-                        color: Colors.transparent,
-                        child: InkWell(
-                          onTap: () =>
-                              _downloadThumbnailImage(context, images[i]),
-                          child: Container(
-                            width: 24,
-                            height: 24,
-                            decoration: const BoxDecoration(
-                              color: Colors.black54,
-                              shape: BoxShape.circle,
-                            ),
-                            child: const Icon(
-                              Icons.download,
-                              size: 14,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -510,33 +482,9 @@ class SavedSizeCard extends StatelessWidget {
                                           Icons.image_not_supported_outlined,
                                           size: 20,
                                           color: Colors.grey),
-                                ),
-                        ),
-                        Positioned(
-                          top: 2,
-                          right: 2,
-                          child: Material(
-                            color: Colors.transparent,
-                            child: InkWell(
-                              onTap: () =>
-                                  _downloadThumbnailImage(context, path),
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                decoration: const BoxDecoration(
-                                  color: Colors.black54,
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.download,
-                                  size: 14,
-                                  color: Colors.white,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
+                                 ),
+                         ),
+                       ],
                     ),
                   ),
                 ),
@@ -769,214 +717,4 @@ class SavedSizeCard extends StatelessWidget {
     );
   }
 
-  static void _downloadThumbnailImage(BuildContext context, String imagePath) {
-    _downloadImage(context, imagePath);
-  }
-
-  static Future<void> _downloadImage(
-      BuildContext context, String imagePath) async {
-    try {
-      if (imagePath.startsWith('http')) {
-        await _downloadFromUrlStatic(context, imagePath);
-      } else {
-        await _copyLocalFileStatic(context, imagePath);
-      }
-    } catch (e) {
-      debugPrint('Error downloading image: $e');
-      if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('فشل تحميل الصورة'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  static Future<void> _downloadFromUrlStatic(
-      BuildContext context, String url) async {
-    try {
-      final response = await http.get(Uri.parse(url));
-      if (response.statusCode != 200) {
-        throw Exception('Failed to download image: ${response.statusCode}');
-      }
-      final bytes = response.bodyBytes;
-
-      String extension = '.jpg';
-      if (url.contains('.png')) {
-        extension = '.png';
-      } else if (url.contains('.jpeg')) {
-        extension = '.jpeg';
-      } else if (url.contains('.webp')) {
-        extension = '.webp';
-      }
-
-      final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-      final filename = 'sample_$timestamp$extension';
-
-      if (kIsWeb) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('التحميل غير مدعوم على الويب'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-        return;
-      }
-
-      if (Platform.isAndroid) {
-        final downloadsDir = Directory('/storage/emulated/0/Download');
-        if (!await downloadsDir.exists()) {
-          final externalDir = await getExternalStorageDirectory();
-          if (externalDir != null) {
-            final file = File('${externalDir.path}/$filename');
-            await file.writeAsBytes(bytes);
-          } else {
-            throw Exception('External storage directory not available');
-          }
-        } else {
-          final file = File('${downloadsDir.path}/$filename');
-          await file.writeAsBytes(bytes);
-        }
-
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تم حفظ الصورة في المعرض/التحميلات'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
-      } else if (Platform.isWindows || Platform.isLinux) {
-        String? outputFile = await FilePicker.platform.saveFile(
-          dialogTitle: 'حفظ الصورة',
-          fileName: filename,
-          type: FileType.custom,
-          allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
-        );
-
-        if (outputFile != null) {
-          final file = File(outputFile);
-          await file.writeAsBytes(bytes);
-
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('تم حفظ الصورة بنجاح'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        }
-      } else {
-        final appDir = await getApplicationDocumentsDirectory();
-        final file = File('${appDir.path}/$filename');
-        await file.writeAsBytes(bytes);
-
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('تم حفظ الصورة في: ${file.path}'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('Error in _downloadFromUrlStatic: $e');
-      rethrow;
-    }
-  }
-
-  static Future<void> _copyLocalFileStatic(
-      BuildContext context, String sourcePath) async {
-    try {
-      final sourceFile = File(sourcePath);
-      if (!await sourceFile.exists()) {
-        throw Exception('Source file does not exist');
-      }
-
-      final bytes = await sourceFile.readAsBytes();
-      final extension = sourcePath.split('.').last.toLowerCase();
-      final timestamp = DateFormat('yyyyMMdd_HHmmss').format(DateTime.now());
-      final filename = 'sample_$timestamp.$extension';
-
-      if (kIsWeb) {
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('التحميل غير مدعوم على الويب'),
-              backgroundColor: Colors.orange,
-            ),
-          );
-        }
-        return;
-      }
-
-      if (Platform.isAndroid) {
-        final downloadsDir = Directory('/storage/emulated/0/Download');
-        if (!await downloadsDir.exists()) {
-          final externalDir = await getExternalStorageDirectory();
-          if (externalDir != null) {
-            final file = File('${externalDir.path}/$filename');
-            await file.writeAsBytes(bytes);
-          } else {
-            throw Exception('External storage directory not available');
-          }
-        } else {
-          final file = File('${downloadsDir.path}/$filename');
-          await file.writeAsBytes(bytes);
-        }
-
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('تم حفظ الصورة في المعرض/التحميلات'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
-      } else if (Platform.isWindows || Platform.isLinux) {
-        String? outputFile = await FilePicker.platform.saveFile(
-          dialogTitle: 'حفظ الصورة',
-          fileName: filename,
-          type: FileType.custom,
-          allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
-        );
-
-        if (outputFile != null) {
-          final file = File(outputFile);
-          await file.writeAsBytes(bytes);
-
-          if (context.mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('تم حفظ الصورة بنجاح'),
-                backgroundColor: Colors.green,
-              ),
-            );
-          }
-        }
-      } else {
-        final appDir = await getApplicationDocumentsDirectory();
-        final file = File('${appDir.path}/$filename');
-        await file.writeAsBytes(bytes);
-
-        if (context.mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('تم حفظ الصورة في: ${file.path}'),
-              backgroundColor: Colors.green,
-            ),
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('Error in _copyLocalFileStatic: $e');
-      rethrow;
-    }
-  }
 }

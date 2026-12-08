@@ -10,6 +10,7 @@ class DesktopImagePicker extends StatelessWidget {
   final VoidCallback? onPickCamera;
   final VoidCallback? onPickGallery;
   final Function(int) onRemoveImage;
+  final Function(int) onReplaceImage;
 
   const DesktopImagePicker({
     super.key,
@@ -19,6 +20,7 @@ class DesktopImagePicker extends StatelessWidget {
     this.onPickCamera,
     this.onPickGallery,
     required this.onRemoveImage,
+    required this.onReplaceImage,
   });
 
   @override
@@ -127,18 +129,36 @@ class DesktopImagePicker extends StatelessWidget {
                         ),
                         Positioned(
                           top: 4,
-                          right: 16,
-                          child: InkWell(
-                            onTap: () => onRemoveImage(index),
-                            child: Container(
-                              padding: const EdgeInsets.all(2),
-                              decoration: const BoxDecoration(
-                                color: Colors.red,
-                                shape: BoxShape.circle,
+                          right: 8,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              InkWell(
+                                onTap: () => onReplaceImage(index),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.blue,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.swap_horiz,
+                                      size: 16, color: Colors.white),
+                                ),
                               ),
-                              child: const Icon(Icons.close,
-                                  size: 16, color: Colors.white),
-                            ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: () => onRemoveImage(index),
+                                child: Container(
+                                  padding: const EdgeInsets.all(2),
+                                  decoration: const BoxDecoration(
+                                    color: Colors.red,
+                                    shape: BoxShape.circle,
+                                  ),
+                                  child: const Icon(Icons.close,
+                                      size: 16, color: Colors.white),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
