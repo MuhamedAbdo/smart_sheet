@@ -1,24 +1,31 @@
+import 'dart:math';
+
 class CMYK {
   final int c, m, y, k;
 
   CMYK(this.c, this.m, this.y, this.k);
 
   List<int> toRGB() {
-    int total = c + m + y + k;
-    if (total == 0) return [255, 255, 255];
-    double cf = c / total;
-    double mf = m / total;
-    double yf = y / total;
-    double kf = k / total;
+    final s = c + m + y;
+    final t = s + k;
+    if (t == 0) return [255, 255, 255];
+    if (s == 0) return [0, 0, 0];
 
-    double r = 255 * (1 - cf) * (1 - kf);
-    double g = 255 * (1 - mf) * (1 - kf);
-    double b = 255 * (1 - yf) * (1 - kf);
+    final hc = c / s;
+    final hm = m / s;
+    final hy = y / s;
+    final lightness = s / t;
+
+    const p = 5.0;
+    final ar = pow(1 - hc, p).toDouble();
+    final ag = pow(1 - hm, p).toDouble();
+    final ab = pow(1 - hy, p).toDouble();
+    final mx = max(ar, max(ag, ab));
 
     return [
-      r.round().clamp(0, 255).toInt(),
-      g.round().clamp(0, 255).toInt(),
-      b.round().clamp(0, 255).toInt(),
+      (255 * lightness * ar / mx).round().clamp(0, 255).toInt(),
+      (255 * lightness * ag / mx).round().clamp(0, 255).toInt(),
+      (255 * lightness * ab / mx).round().clamp(0, 255).toInt(),
     ];
   }
 

@@ -56,4 +56,57 @@ void main() {
   test('no division by zero in inverse', () {
     expect(() => ColorMixingEngine.inverseMix([128, 128, 128]), returnsNormally);
   });
+  test('reported dark saturated color reaches low deltaE', () {
+    final r = ColorMixingEngine.inverseMix([84, 33, 23]);
+    expect(r.deltaE, lessThan(5));
+    expect(r.inGamut, true);
+    final pred = ColorMixingEngine.forwardMix(r.formula);
+    expect(ColorMixingEngine.deltaE(pred, r.rgb), lessThan(1));
+  });
+  test('inverse mix accuracy across multiple colors', () {
+    final targets = [
+      [0, 0, 0],
+      [255, 255, 255],
+      [0, 255, 255],
+      [255, 0, 0],
+      [255, 0, 255],
+      [0, 0, 255],
+      [128, 128, 128],
+      [200, 120, 80],
+      [50, 50, 50],
+      [180, 60, 40],
+      [30, 60, 90],
+      [220, 180, 60],
+      [240, 200, 150],
+      [100, 150, 200],
+      [60, 90, 60],
+    ];
+    for (final t in targets) {
+      final r = ColorMixingEngine.inverseMix(t);
+      expect(r.deltaE, lessThan(10),
+          reason: 'target $t got deltaE ${r.deltaE} '
+              'with ${r.formula} -> ${r.rgb}');
+      expect(r.rgb, isNotEmpty);
+    }
+  });
+  test('predicted rgb matches displayed formula', () {
+    final r = ColorMixingEngine.inverseMix([84, 33, 23]);
+    expect(ColorMixingEngine.forwardMix(r.formula), r.rgb);
+  });
+  test('scale invariance across arbitrary ratios', () {
+    final base = CMYK(8, 16, 32, 24);
+    final scaled = CMYK(16, 32, 64, 48);
+    final halved = CMYK(4, 8, 16, 12);
+    final norm = normalizeTo100(base);
+    final baseRgb = ColorMixingEngine.forwardMix(base);
+    expect(ColorMixingEngine.forwardMix(scaled), baseRgb);
+    expect(ColorMixingEngine.forwardMix(halved), baseRgb);
+    expect(ColorMixingEngine.forwardMix(norm), baseRgb);
+  });
+  test('rich black: high K with chromatic CMY stays dark and saturated', () {
+    final dark = CMYK(10, 16, 18, 90);
+    final rgb = ColorMixingEngine.forwardMix(dark);
+    expect(rgb[0], lessThan(120));
+    expect(rgb[0] - rgb[1], greaterThan(30));
+  });
 }
