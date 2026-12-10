@@ -1,7 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:uuid/uuid.dart';
 import '../color/cmyk.dart';
 import '../color/color_mixing_engine.dart';
+import '../services/sync_service.dart';
+import '../services/supabase_manager.dart';
 
 /// يحمّل سجل العملاء من صندوق savedSheetSizes
 Future<Map<String, List<Map<String, String>>>> _loadCustomerCatalog() async {
@@ -169,14 +174,47 @@ class _ColorVaultScreenState extends State<ColorVaultScreen> {
     if (confirmed == true && context.mounted) {
       final box = Hive.box('color_vault');
       final verBox = Hive.box('color_versions');
+
+      // جمع معرفات المزامنة قبل الحذف لإرسال عمليات الحذف للسيرفر
+      final colorRecord = box.get(key);
+      final colorSyncId =
+          colorRecord is Map ? colorRecord['sync_id']?.toString() : null;
+      final versionsToDelete = verBox.keys.where((k) {
+        final v = verBox.get(k);
+        return v is Map &&
+            (v['color_id'] == key ||
+                (colorSyncId != null &&
+                    v['color_sync_id']?.toString() == colorSyncId));
+      }).toList();
+      final versionSyncIds = versionsToDelete
+          .map((k) => (verBox.get(k) as Map)['sync_id']?.toString())
+          .whereType<String>()
+          .where((s) => s.isNotEmpty)
+          .toList();
+
       await box.delete(key);
       // حذف الإصدارات المرتبطة
-      final versionsToDelete = verBox.keys
-          .where((k) => (verBox.get(k) as Map)['color_id'] == key)
-          .toList();
       if (versionsToDelete.isNotEmpty) {
         await verBox.deleteAll(versionsToDelete);
       }
+
+      // حذف السحابي عبر طابور المزامنة (يُتجاهل محلياً إذا لم يسبق رفعه)
+      // try/catch: Supabase قد لا يكون مهيأً في بيئات الاختبار
+      try {
+        if (colorSyncId != null && colorSyncId.isNotEmpty) {
+          unawaited(SyncService.instance.deleteColorVaultColor(colorSyncId,
+              versionSyncIds: versionSyncIds));
+        } else {
+          for (final vid in versionSyncIds) {
+            unawaited(SyncService.instance.pushToQueue(
+              kColorVaultVersionsTable,
+              {'sync_id': vid},
+              operation: 'delete',
+            ));
+          }
+        }
+      } catch (_) {}
+
       if (context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('تم حذف اللون')),
@@ -466,7 +504,21 @@ class _ColorEditScreenState extends State<ColorEditScreen> {
       final expectedHex = _formula.toHex();
       final nowIso = DateTime.now().toIso8601String();
 
+      // معرفات المزامنة المشتركة بين الأجهزة
+      final factoryId = await SupabaseManager.getFactoryId();
+      final dynamic existingColorRecord =
+          replace ? box.get(widget.colorKey) : null;
+      final existingSyncId = existingColorRecord is Map
+          ? existingColorRecord['sync_id']?.toString()
+          : null;
+      final colorSyncId =
+          (existingSyncId != null && existingSyncId.trim().isNotEmpty)
+              ? existingSyncId
+              : const Uuid().v4();
+      final versionSyncId = const Uuid().v4();
+
       final newVersion = {
+        'sync_id': versionSyncId,
         'color_id': replace ? widget.colorKey : null,
         'c': _formula.c,
         'm': _formula.m,
@@ -486,7 +538,8 @@ class _ColorEditScreenState extends State<ColorEditScreen> {
       };
 
       if (replace) {
-        await box.put(widget.colorKey, {
+        final updatedColorRecord = <String, dynamic>{
+          'sync_id': colorSyncId,
           'name': nameController.text,
           'hex': expectedHex,
           'rgb': widget.targetRgb ?? _formula.toRGB(),
@@ -505,25 +558,53 @@ class _ColorEditScreenState extends State<ColorEditScreen> {
           'technician_name': null,
           'technician_email': null,
           'department_name': null,
-          'factory_id': null,
+          'factory_id': factoryId,
           'customer_name': selectedCustomer,
           'customer_item_name': selectedItem?['name'],
           'customer_item_code': selectedItem?['code'],
           'tinting_technician_name':
               manualTechnician.isEmpty ? null : manualTechnician,
           'created_at': nowIso,
-        });
-        // حذف الإصدارات القديمة
-        final oldVersions = verBox.keys
-            .where((k) => (verBox.get(k) as Map)['color_id'] == widget.colorKey)
+        };
+        await box.put(widget.colorKey, updatedColorRecord);
+        // حذف الإصدارات القديمة (محلياً وعلى السيرفر للإصدارات المرفوعة سابقاً)
+        final oldVersions = verBox.keys.where((k) {
+          final v = verBox.get(k);
+          return v is Map &&
+              (v['color_id'] == widget.colorKey ||
+                  v['color_sync_id']?.toString() == colorSyncId);
+        }).toList();
+        final oldVersionSyncIds = oldVersions
+            .map((k) => (verBox.get(k) as Map)['sync_id']?.toString())
+            .whereType<String>()
+            .where((s) => s.isNotEmpty)
             .toList();
         if (oldVersions.isNotEmpty) {
           await verBox.deleteAll(oldVersions);
         }
+        try {
+          for (final vid in oldVersionSyncIds) {
+            unawaited(SyncService.instance.pushToQueue(
+              kColorVaultVersionsTable,
+              {'sync_id': vid},
+              operation: 'delete',
+            ));
+          }
+        } catch (_) {}
         newVersion['color_id'] = widget.colorKey;
+        newVersion['color_sync_id'] = colorSyncId;
         await verBox.add(newVersion);
+        // رفع التعديل والسيرفر عبر طابور المزامنة
+        try {
+          unawaited(
+              SyncService.instance.queueColorVaultColor(updatedColorRecord));
+          unawaited(SyncService.instance
+              .queueColorVaultVersion(Map<String, dynamic>.from(newVersion)));
+        } catch (_) {}
       } else {
-        final newKey = await box.add({
+        final newColorSyncId = const Uuid().v4();
+        final newColorRecord = <String, dynamic>{
+          'sync_id': newColorSyncId,
           'name': nameController.text,
           'hex': expectedHex,
           'rgb': widget.targetRgb ?? _formula.toRGB(),
@@ -542,16 +623,24 @@ class _ColorEditScreenState extends State<ColorEditScreen> {
           'technician_name': null,
           'technician_email': null,
           'department_name': null,
-          'factory_id': null,
+          'factory_id': factoryId,
           'customer_name': selectedCustomer,
           'customer_item_name': selectedItem?['name'],
           'customer_item_code': selectedItem?['code'],
           'tinting_technician_name':
               manualTechnician.isEmpty ? null : manualTechnician,
           'created_at': nowIso,
-        });
+        };
+        final newKey = await box.add(newColorRecord);
         newVersion['color_id'] = newKey;
+        newVersion['color_sync_id'] = newColorSyncId;
         await verBox.add(newVersion);
+        // رفع النسخة الجديدة والسيرفر عبر طابور المزامنة
+        try {
+          unawaited(SyncService.instance.queueColorVaultColor(newColorRecord));
+          unawaited(SyncService.instance
+              .queueColorVaultVersion(Map<String, dynamic>.from(newVersion)));
+        } catch (_) {}
       }
 
       if (mounted) {

@@ -1,9 +1,13 @@
 // lib/src/screens/flexo/color_detail_screen.dart
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:uuid/uuid.dart';
 import 'color_palette_screen.dart';
 import '../services/auth_service.dart';
+import '../services/sync_service.dart';
 
 class ColorDetailScreen extends StatefulWidget {
   final CMYK originalCmyk;
@@ -484,7 +488,11 @@ class _ColorDetailScreenState extends State<ColorDetailScreen> {
                                 final manualTechnician =
                                     technicianController.text.trim();
                                 final nowIso = DateTime.now().toIso8601String();
-                                final colorId = await box.add({
+                                // sync_id مشترك بين الأجهزة (مفاتيح Hive محلية تختلف)
+                                final colorSyncId = const Uuid().v4();
+                                final versionSyncId = const Uuid().v4();
+                                final colorRecord = <String, dynamic>{
+                                  'sync_id': colorSyncId,
                                   'name': nameController.text,
                                   'hex': expectedHex,
                                   'rgb': resolvedTargetRgb,
@@ -518,28 +526,32 @@ class _ColorDetailScreenState extends State<ColorDetailScreen> {
                                           ? null
                                           : manualTechnician,
                                   'created_at': nowIso,
-                                });
+                                };
+                                final colorId = await box.add(colorRecord);
+                                final versionRecord = <String, dynamic>{
+                                  'sync_id': versionSyncId,
+                                  'color_sync_id': colorSyncId,
+                                  'color_id': colorId,
+                                  'c': _formula.c,
+                                  'm': _formula.m,
+                                  'y': _formula.y,
+                                  'k': _formula.k,
+                                  'expected_rgb': expectedRgb,
+                                  'expected_hex': expectedHex,
+                                  'white_ink_enabled': _showWhiteInk,
+                                  'white_percentage': effectiveWhitePct,
+                                  'customer_name': selectedCustomer,
+                                  'customer_item_name': selectedItem?['name'],
+                                  'customer_item_code': selectedItem?['code'],
+                                  'tinting_technician_name':
+                                      manualTechnician.isEmpty
+                                          ? null
+                                          : manualTechnician,
+                                  'version': 1,
+                                  'created_at': nowIso,
+                                };
                                 try {
-                                  await verBox.add({
-                                    'color_id': colorId,
-                                    'c': _formula.c,
-                                    'm': _formula.m,
-                                    'y': _formula.y,
-                                    'k': _formula.k,
-                                    'expected_rgb': expectedRgb,
-                                    'expected_hex': expectedHex,
-                                    'white_ink_enabled': _showWhiteInk,
-                                    'white_percentage': effectiveWhitePct,
-                                    'customer_name': selectedCustomer,
-                                    'customer_item_name': selectedItem?['name'],
-                                    'customer_item_code': selectedItem?['code'],
-                                    'tinting_technician_name':
-                                        manualTechnician.isEmpty
-                                            ? null
-                                            : manualTechnician,
-                                    'version': 1,
-                                    'created_at': nowIso,
-                                  });
+                                  await verBox.add(versionRecord);
                                 } catch (versionError) {
                                   try {
                                     await box.delete(colorId);
@@ -550,6 +562,14 @@ class _ColorDetailScreenState extends State<ColorDetailScreen> {
                                   }
                                   rethrow;
                                 }
+                                // رفع فوري للسحابة عبر طابور المزامنة (Offline-First)
+                                // try/catch: Supabase قد لا يكون مهيأً في بيئات الاختبار
+                                try {
+                                  unawaited(SyncService.instance
+                                      .queueColorVaultColor(colorRecord));
+                                  unawaited(SyncService.instance
+                                      .queueColorVaultVersion(versionRecord));
+                                } catch (_) {}
                                 if (!ctx.mounted) return;
                                 Navigator.pop(ctx);
                                 if (mounted) {

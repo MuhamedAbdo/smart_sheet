@@ -58,6 +58,7 @@ part 'sync/machines_sync.dart';
 part 'sync/workers_sync.dart';
 part 'sync/factory_sync.dart';
 part 'sync/die_cutting_forms_sync.dart';
+part 'sync/color_vault_sync.dart';
 
 // ==============================================================
 // SyncServiceBase — الحقول المشتركة بين Mixins و SyncService
@@ -79,6 +80,14 @@ abstract class SyncServiceBase {
   /// جدولة إعادة الاتصال لقناة معينة لتفادي تدمير القنوات الأخرى الناجحة
   void _scheduleReconnect(
       String channelName, Future<void> Function() reconnectAction);
+
+  /// إضافة عملية لمزامنة الطابور — يطبقها SyncService
+  /// (مُعلنة هنا لتتمكن الـ Mixins مثل ColorVaultSync من استخدامها)
+  Future<void> pushToQueue(
+    String table,
+    Map<String, dynamic> data, {
+    String operation = 'upsert',
+  });
 }
 
 // ==============================================================
@@ -92,7 +101,8 @@ class SyncService extends SyncServiceBase
         MachinesSync,
         WorkersSync,
         FactorySync,
-        DieCuttingFormsSync {
+        DieCuttingFormsSync,
+        ColorVaultSync {
   static final SyncService instance = SyncService._internal();
   SyncService._internal();
 
@@ -208,6 +218,9 @@ class SyncService extends SyncServiceBase
 
       // 8. المزامنة المبدئية لقوالب التكسير [DieCuttingFormsSync]
       await syncDieCuttingForms(factoryId);
+
+      // 9. المزامنة المبدئية لخزنة الألوان [ColorVaultSync]
+      await _initColorVaultSync(factoryId);
 
       // إعداد قنوات Real-time بعد التحميل المبدئي بنجاح
       _setupChannels(factoryId);
@@ -453,6 +466,7 @@ class SyncService extends SyncServiceBase
     }
   }
 
+  @override
   Future<void> pushToQueue(
     String table,
     Map<String, dynamic> data, {
@@ -538,6 +552,9 @@ class SyncService extends SyncServiceBase
     _setupMachinesChannel(factoryId);
     _setupDieCuttingFormsChannel(factoryId);
 
+    // ─── [ColorVaultSync] color_vault_items + color_vault_versions ──
+    _setupColorVaultChannels(factoryId);
+
     // ─── [FactorySync] factories (shift times) ──────────────────────
     if (_themeProvider != null) {
       _setupFactoryChannel(factoryId, _themeProvider!);
@@ -559,6 +576,7 @@ class SyncService extends SyncServiceBase
       await _tearDownWorkersChannels();
       await _tearDownDieCuttingFormsChannel();
       await _tearDownFactoryChannel();
+      await _tearDownColorVaultChannels();
 
       if (_machineReportsChannel != null) {
         await _supabase.removeChannel(_machineReportsChannel!);
@@ -850,7 +868,9 @@ class SyncService extends SyncServiceBase
             table == 'flexo_archived_reports' ||
             table == 'line_archived_reports' ||
             table == 'die_cutting_production_reports' ||
-            table == 'die_cutting_archived_reports');
+            table == 'die_cutting_archived_reports' ||
+            table == 'color_vault_items' ||
+            table == 'color_vault_versions');
         final pkColumn = usesSyncId ? 'sync_id' : 'id';
 
         if (operation == 'batch_delete') {
@@ -921,7 +941,9 @@ class SyncService extends SyncServiceBase
                   table == 'archived_reports' ||
                   table == 'flexo_archived_reports' ||
                   table == 'line_archived_reports' ||
-                  table == 'die_cutting_archived_reports') {
+                  table == 'die_cutting_archived_reports' ||
+                  table == 'color_vault_items' ||
+                  table == 'color_vault_versions') {
                 res = await _supabase
                     .from(table)
                     .upsert(cleanPayload, onConflict: 'sync_id')
@@ -1160,15 +1182,15 @@ class SyncService extends SyncServiceBase
     });
 
     // الحذف القاطع لمفتاح id بدون أي شروط (Unconditional Remove) لتوحيد هيكل الدفعة
-if (table != 'die_cutting_forms' &&
-    table != 'worker_actions' &&
-    table != 'worker_department_transfers' &&
-    table != 'line_archived_reports' &&
-    table != 'die_cutting_archived_reports' &&
-    table != 'die_cutting_production_reports' &&
-    table != 'machines') {
-  result.remove('id');
-}
+    if (table != 'die_cutting_forms' &&
+        table != 'worker_actions' &&
+        table != 'worker_department_transfers' &&
+        table != 'line_archived_reports' &&
+        table != 'die_cutting_archived_reports' &&
+        table != 'die_cutting_production_reports' &&
+        table != 'machines') {
+      result.remove('id');
+    }
 
     // جداول قسم التكسير تستخدم report_date بدلاً من date، ولا تحتوي على عمود colors أو department في Supabase
     if (table == 'die_cutting_archived_reports' ||

@@ -65,6 +65,7 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
   Future<void> _initCamera() async {
     try {
       _cameras = await availableCameras();
+      if (!mounted) return;
       if (_cameras.isEmpty) {
         setState(() {
           _error = 'لا توجد كاميرا';
@@ -75,8 +76,10 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
       _controller = CameraController(_cameras.first, ResolutionPreset.medium,
           enableAudio: false);
       await _controller!.initialize();
+      if (!mounted) return;
       setState(() => _initializing = false);
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = 'خطأ تهيئة الكاميرا: $e';
         _initializing = false;
@@ -96,6 +99,7 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
     try {
       final file = await _controller!.takePicture();
       final bytes = await file.readAsBytes();
+      if (!mounted) return;
       final image = img.decodeImage(bytes);
       if (image == null) {
         setState(() {
@@ -121,6 +125,7 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
       }
       final rgb = count == 0 ? [0, 0, 0] : [r ~/ count, g ~/ count, b ~/ count];
       final res = ColorMixingEngine.inverseMix(rgb);
+      if (!mounted) return;
       setState(() {
         _rgb = rgb;
         _result = res;
@@ -128,6 +133,7 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
         _loading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = 'خطأ: $e';
         _loading = false;
@@ -137,8 +143,9 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
 
   Future<void> _pickWindows() async {
     final file = await _picker.pickImage(source: ImageSource.gallery);
-    if (file == null) return;
+    if (!mounted || file == null) return;
     final bytes = await file.readAsBytes();
+    if (!mounted) return;
     final image = img.decodeImage(bytes);
     if (image == null) return;
     // أخذ عينة من المنتصف كما كان
@@ -158,6 +165,7 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
     }
     final rgb = count == 0 ? [0, 0, 0] : [r ~/ count, g ~/ count, b ~/ count];
     final res = ColorMixingEngine.inverseMix(rgb);
+    if (!mounted) return;
     setState(() {
       _rgb = rgb;
       _result = res;
