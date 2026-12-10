@@ -1,59 +1,39 @@
 // lib/src/screens/flexo/color_palette_screen.dart
 
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'color_detail_screen.dart'; // ✅ استيراد شاشة التفاصيل
-
-// ✅ نسخة من موديل CMYK
-class CMYK {
-  final int c, m, y, k;
-
-  CMYK(this.c, this.m, this.y, this.k);
-
-  // تحويل CMYK إلى RGB (0-255)
-  List<int> toRGB() {
-    double c = this.c / 100.0;
-    double m = this.m / 100.0;
-    double y = this.y / 100.0;
-    double k = this.k / 100.0;
-
-    double r = 255 * (1 - c) * (1 - k);
-    double g = 255 * (1 - m) * (1 - k);
-    double b = 255 * (1 - y) * (1 - k);
-
-    return [
-      r.round().clamp(0, 255).toInt(),
-      g.round().clamp(0, 255).toInt(),
-      b.round().clamp(0, 255).toInt(),
-    ];
-  }
-
-  String toHex() {
-    List<int> rgb = toRGB();
-    return '#${rgb[0].toRadixString(16).padLeft(2, '0')}'
-            '${rgb[1].toRadixString(16).padLeft(2, '0')}'
-            '${rgb[2].toRadixString(16).padLeft(2, '0')}'
-        .toUpperCase();
-  }
-
-  @override
-  String toString() => 'C:$c% M:$m% Y:$y% K:$k%';
-}
-
-// ✅ نسخة من normalizeTo100
-CMYK normalizeTo100(CMYK original) {
-  int total = original.c + original.m + original.y + original.k;
-  if (total == 0) return CMYK(0, 0, 0, 0);
-  double factor = 100.0 / total;
-  return CMYK(
-    (original.c * factor).round().clamp(0, 100).toInt(),
-    (original.m * factor).round().clamp(0, 100).toInt(),
-    (original.y * factor).round().clamp(0, 100).toInt(),
-    (original.k * factor).round().clamp(0, 100).toInt(),
-  );
-}
+import 'color_detail_screen.dart';
+import 'camera_color_picker_screen.dart';
+import 'color_vault_screen.dart';
+import '../color/cmyk.dart';
+export '../color/cmyk.dart';
+export '../color/color_mixing_engine.dart' show normalizeTo100;
 
 class ColorPaletteScreen extends StatelessWidget {
   const ColorPaletteScreen({super.key});
+
+  @visibleForTesting
+  static Future<void> openCameraAndNavigateToDetail(
+    BuildContext context, {
+    Future<CameraColorPickerResult?> Function()? pickColor,
+  }) async {
+    final result = await (pickColor?.call() ??
+        Navigator.push<CameraColorPickerResult>(
+          context,
+          MaterialPageRoute(builder: (_) => const CameraColorPickerScreen()),
+        ));
+    if (result != null && context.mounted) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => ColorDetailScreen(
+            originalCmyk: result.formula,
+            targetRgb: result.targetRgb,
+          ),
+        ),
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,22 +51,18 @@ class ColorPaletteScreen extends StatelessWidget {
         ),
         centerTitle: true,
         elevation: 1,
-        actions: const [
-          // أيقونة الكاميرا
-          // أيقونة الكاميرا - تمت إزالتها لنسخة سطح المكتب
-          /*
+        actions: [
           IconButton(
-            icon: const Icon(Icons.camera_alt),
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (context) => const CameraColorPickerScreen(),
-                ),
-              );
-            },
+            icon: const Icon(Icons.inventory_2),
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ColorVaultScreen())),
           ),
-          */
+          if (!Platform.isWindows) ...[
+            IconButton(
+              icon: const Icon(Icons.camera_alt),
+              onPressed: () => openCameraAndNavigateToDetail(context),
+            ),
+          ],
           // أيقونة التركيب اليدوي (نحنا مش عملينها دلوقتي، ممكن تضيفها لاحقًا)
           // IconButton(
           //   icon: const Icon(Icons.opacity),

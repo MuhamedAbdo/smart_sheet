@@ -35,6 +35,7 @@ import 'package:smart_sheet/screens/backup_restore_screen.dart';
 import 'package:smart_sheet/screens/maintenance_screen.dart';
 import 'package:smart_sheet/screens/store_entry_screen.dart';
 import 'package:smart_sheet/screens/workers_screen.dart';
+import 'package:smart_sheet/screens/color_vault_screen.dart';
 import 'package:smart_sheet/services/auth_service.dart';
 import 'package:smart_sheet/utils/device_manager.dart';
 import 'package:smart_sheet/services/kill_switch_service.dart';
@@ -80,7 +81,8 @@ class _DesktopScrollBehavior extends ScrollBehavior {
   @override
   ScrollPhysics getScrollPhysics(BuildContext context) {
     // على Windows/desktop، استخدم فيزياء التمرير التي تدعم السحب بالماوس
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (!kIsWeb &&
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       return const BouncingScrollPhysics(parent: ClampingScrollPhysics());
     }
     return super.getScrollPhysics(context);
@@ -92,7 +94,8 @@ class _DesktopScrollBehavior extends ScrollBehavior {
     AxisDirection axisDirection,
   ) {
     // على الديسكتوب، أظهر مؤشرات التمرير (scrollbars) دائماً عند التمرير الأفقي
-    if (!kIsWeb && (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
+    if (!kIsWeb &&
+        (Platform.isWindows || Platform.isLinux || Platform.isMacOS)) {
       return Scrollbar(
         thumbVisibility: true,
         trackVisibility: true,
@@ -204,6 +207,8 @@ Future<void> main(List<String> args) async {
           '⚠️ image_sync box initialization failed; local image registration will remain unavailable: $e',
         );
       }
+
+      await initializeColorVaultBoxes();
 
       // ✅ استرجاع مفتاح البوابة إذا تم حفظه مؤقتاً قبل Soft Restart (Cloud Restore)
       final prefs = await SharedPreferences.getInstance();
@@ -540,6 +545,25 @@ Future<void> _ensureWindowsBoxLockFree(String boxName) async {
 // تبقى ملفات الـ lock محجوزة. كما أن فشل Hive.openBox يطلق خطأ Completer غير مُعالج
 // في الـ microtask loop، لذا نتحقق من القفل ونحرره استباقياً على ويندوز قبل openBox.
 //
+@visibleForTesting
+Future<void> initializeColorVaultBoxes({
+  Future<Box<dynamic>> Function(String boxName)? openBox,
+}) async {
+  final opener = openBox ?? _openBoxWithLockRecovery<dynamic>;
+  try {
+    await opener('color_vault');
+  } catch (e) {
+    // Preserve the box and all existing data; do not clear or recreate it.
+    debugPrint('⚠️ color_vault box initialization failed: $e');
+  }
+  try {
+    await opener('color_versions');
+  } catch (e) {
+    // Preserve the box and all existing data; do not clear or recreate it.
+    debugPrint('⚠️ color_versions box initialization failed: $e');
+  }
+}
+
 Future<Box<E>> _openBoxWithLockRecovery<E>(String boxName) async {
   if (Hive.isBoxOpen(boxName)) {
     return Hive.box<E>(boxName);
@@ -879,6 +903,7 @@ class _SmartSheetAppState extends State<SmartSheetApp>
             departmentBoxName: 'workers', departmentTitle: 'طاقم العمل'),
         '/die_cutting_forms': (_) => const DieCuttingFormsScreen(),
         '/home': (_) => const HomeScreen(),
+        '/color_vault': (_) => const ColorVaultScreen(),
       },
     );
   }

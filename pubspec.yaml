@@ -83,6 +83,7 @@ dependencies:
   flutter_image_compress: ^2.5.1
   app_links: ^7.2.2
   win32_registry: ^2.1.0
+  camera: ^0.12.2
 
 dev_dependencies:
   flutter_test:

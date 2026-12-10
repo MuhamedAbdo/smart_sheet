@@ -36,6 +36,7 @@ class AuthService extends ChangeNotifier {
   String? get factoryId => _factoryId;
   bool get isDeviceLinked => _factoryId != null && _factoryId!.isNotEmpty;
   bool get isAdmin => _state.role?.trim().toLowerCase() == 'admin';
+  String? get currentUserId => _state.user?.id;
   String? get currentUserEmail => _state.user?.email;
   String? _factoryId;
   bool _isSwitchingFactory = false;
