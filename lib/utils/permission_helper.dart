@@ -23,21 +23,51 @@ class PermissionHelper {
   static String? get currentEmail =>
       Supabase.instance.client.auth.currentUser?.email;
 
+  /// البريد الفعّال لقراءة صلاحيات العامل:
+  /// 1) بريد حساب Supabase إن وُجد (المسار الطبيعي).
+  /// 2) البريد الوهمي للجهاز المرتبط (linked_worker_email) المحفوظ محلياً
+  ///    عند ربط جهاز عامل غير مسجل دخول بعد اعتماد طلب انضمامه.
+  static String? get _permissionEmail {
+    final authEmail = currentEmail;
+    if (authEmail != null && authEmail.trim().isNotEmpty) {
+      return authEmail;
+    }
+    if (Hive.isBoxOpen('settings')) {
+      final deviceEmail =
+          Hive.box('settings').get('linked_worker_email')?.toString();
+      if (deviceEmail != null && deviceEmail.trim().isNotEmpty) {
+        return deviceEmail;
+      }
+    }
+    return null;
+  }
+
   /// هل المستخدم الحالي هو السوبر أدمن أو مدير المصنع؟ (يُعامل مدير المصنع كسوبر أدمن داخل نطاق المصنع)
   static bool get isSuperAdmin =>
       (currentEmail?.toLowerCase().trim() ==
-      _superAdminEmail.toLowerCase().trim()) || isFactoryAdmin;
+          _superAdminEmail.toLowerCase().trim()) ||
+      isFactoryAdmin;
+
+  /// هل هذا الجهاز مرتبط كـ "جهاز عامل" (عبر طلب انضمام معتمد) وليس
+  /// جهاز مدير/مساعد؟ يُستخدم لإخفاء زر "تسجيل الدخول" عن هواتف العمال —
+  /// فزر الدخول مخصص فقط للجهاز الذي سيمثل مدير المصنع.
+  static bool get isWorkerDevice {
+    if (!Hive.isBoxOpen('settings')) return false;
+    final v = Hive.box('settings').get('linked_worker_email')?.toString();
+    return v != null && v.trim().isNotEmpty;
+  }
 
   /// هل المستخدم الحالي هو مدير للمصنع (Factory Admin)؟
   static bool get isFactoryAdmin {
     if (!Hive.isBoxOpen('settings')) return false;
-    final role = Hive.box('settings').get('user_role')?.toString().trim().toLowerCase();
+    final role =
+        Hive.box('settings').get('user_role')?.toString().trim().toLowerCase();
     return role == 'admin' || role == 'owner';
   }
 
   /// جلب سجل Worker المقابل للمستخدم الحالي من Hive (null إذا لم يوجد)
   static Worker? get currentWorker {
-    final email = currentEmail;
+    final email = _permissionEmail;
     if (email == null || email.isEmpty) return null;
     if (!Hive.isBoxOpen('workers')) return null;
     final box = Hive.box<Worker>('workers');

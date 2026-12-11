@@ -1757,7 +1757,13 @@ class _WorkerDetailsScreenState extends State<WorkerDetailsScreen> {
       name: _worker.name,
       phone: primary,
       secondaryPhone: secondary,
-      email: _worker.email,
+      email: (_worker.email
+                  ?.trim()
+                  .toLowerCase()
+                  .endsWith('@guest.smartsheet') ??
+              false)
+          ? null
+          : _worker.email,
     );
   }
 

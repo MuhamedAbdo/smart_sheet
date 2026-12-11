@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:hive_flutter/hive_flutter.dart';
 import 'package:provider/provider.dart';
 import 'package:smart_sheet/providers/theme_provider.dart';
 import 'package:smart_sheet/screens/about_screen.dart';
@@ -7,6 +8,7 @@ import 'package:smart_sheet/screens/privacy_policy_screen.dart';
 import 'package:smart_sheet/screens/settings_screen.dart';
 import 'package:smart_sheet/screens/super_admin_screen.dart';
 import 'package:smart_sheet/services/auth_service.dart';
+import 'package:smart_sheet/utils/permission_helper.dart';
 
 class AppDrawer extends StatelessWidget {
   const AppDrawer({super.key});
@@ -67,11 +69,41 @@ class AppDrawer extends StatelessWidget {
     );
   }
 
+  /// اسم العامل المرتبط بالجهاز — بالأولوية:
+  ///   1) سجل العامل المطابق في صندوق workers المحلي (عبر linked_worker_email).
+  ///   2) الاسم الذي أدخله العامل عند إرسال طلب الانضمام (linked_worker_name).
+  /// لا يُعرض أبداً بريد الجهاز الوهمي (device-...) — عند غياب الاسم
+  /// تُعرض "الوضع المحلي".
+  String _workerDisplayName() {
+    final worker = PermissionHelper.currentWorker;
+    if (worker != null && worker.name.trim().isNotEmpty) {
+      return worker.name;
+    }
+    if (Hive.isBoxOpen('settings')) {
+      final settingsBox = Hive.box('settings');
+      final savedName = settingsBox.get('linked_worker_name')?.toString();
+      if (savedName != null && savedName.trim().isNotEmpty) {
+        return savedName;
+      }
+      // بريد العامل المحفوظ — يُعرض فقط إذا لم يكن بريد جهاز وهمياً
+      // (device-<uuid>@guest.smartsheet) حتى لا يظهر معرف الجهاز أبداً.
+      final email = settingsBox.get('linked_worker_email')?.toString();
+      if (email != null &&
+          email.trim().isNotEmpty &&
+          !email.trim().toLowerCase().startsWith('device-')) {
+        return email;
+      }
+    }
+    return 'الوضع المحلي';
+  }
+
   @override
   Widget build(BuildContext context) {
     final themeProvider = context.watch<ThemeProvider>();
     final isDarkMode = themeProvider.isDarkTheme;
     final auth = context.watch<AuthService>().state;
+    // ✅ جهاز عامل مرتبط محلياً: لا أزرار دخول/خروج — خاصة بأجهزة المدير/السوبر أدمن
+    final isWorkerDevice = PermissionHelper.isWorkerDevice;
 
     return Drawer(
       child: Column(
@@ -92,7 +124,8 @@ class AppDrawer extends StatelessWidget {
               'Smart Sheet',
               style: TextStyle(fontWeight: FontWeight.bold),
             ),
-            accountEmail: Text(auth.user?.email ?? 'الوضع المحلي'),
+            accountEmail: Text(auth.user?.email ??
+                (isWorkerDevice ? _workerDisplayName() : 'الوضع المحلي')),
           ),
           Expanded(
             child: ListView(
@@ -141,24 +174,26 @@ class AppDrawer extends StatelessWidget {
                   onTap: () => _navigate(context, const PrivacyPolicyScreen()),
                 ),
 
-                // ─── تسجيل الدخول / الخروج ─────────────────────────────
-                const Divider(),
-                if (!auth.isAuthenticated)
-                  ListTile(
-                    leading: const Icon(Icons.person_add_alt_1_outlined,
-                        color: Colors.blue),
-                    title: const Text('تسجيل الدخول / إنشاء حساب'),
-                    onTap: () {
-                      Navigator.pop(context);
-                      Navigator.pushNamed(context, AuthScreen.routeName);
-                    },
-                  )
-                else
-                  ListTile(
-                    leading: const Icon(Icons.logout, color: Colors.red),
-                    title: const Text('تسجيل الخروج'),
-                    onTap: () => _confirmSignOut(context),
-                  ),
+                // ─── تسجيل الدخول / الخروج (أجهزة المدير/السوبر أدمن فقط) ─
+                if (!isWorkerDevice) ...[
+                  const Divider(),
+                  if (!auth.isAuthenticated)
+                    ListTile(
+                      leading: const Icon(Icons.person_add_alt_1_outlined,
+                          color: Colors.blue),
+                      title: const Text('تسجيل الدخول / إنشاء حساب'),
+                      onTap: () {
+                        Navigator.pop(context);
+                        Navigator.pushNamed(context, AuthScreen.routeName);
+                      },
+                    )
+                  else
+                    ListTile(
+                      leading: const Icon(Icons.logout, color: Colors.red),
+                      title: const Text('تسجيل الخروج'),
+                      onTap: () => _confirmSignOut(context),
+                    ),
+                ],
               ],
             ),
           ),

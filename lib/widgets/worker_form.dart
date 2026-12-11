@@ -1164,14 +1164,21 @@ class _WorkerFormState extends State<WorkerForm> {
                   ),
                 ),
                 const SizedBox(height: 10),
-                TextField(
-                    controller: emailController,
-                    decoration: const InputDecoration(
-                      labelText: "📧 البريد الإلكتروني (اختياري)",
-                      hintText: "example@email.com",
-                    ),
-                    keyboardType: TextInputType.emailAddress),
-                const SizedBox(height: 10),
+                // البريد الوهمي لأجهزة العمال (device-...@guest.smartsheet)
+                // معرّف داخلي للربط — لا يُعرض ولا يُسمح بتعديله
+                if (!emailController.text
+                    .trim()
+                    .toLowerCase()
+                    .endsWith('@guest.smartsheet')) ...[
+                  TextField(
+                      controller: emailController,
+                      decoration: const InputDecoration(
+                        labelText: "📧 البريد الإلكتروني (اختياري)",
+                        hintText: "example@email.com",
+                      ),
+                      keyboardType: TextInputType.emailAddress),
+                  const SizedBox(height: 10),
+                ],
                 // ─── 1) القسم أولاً (يُظهر الوظائف المناسبة) ─────────────────
                 // لا يظهر إذا تم تمرير قسم ثابت من الخارج
                 if (widget.defaultDepartment == null) ...[

@@ -1,10 +1,14 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:hive/hive.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:smart_sheet/services/safe_secure_storage.dart';
 import 'package:smart_sheet/services/notification_navigation_service.dart';
+import 'package:smart_sheet/services/join_request_service.dart';
+import 'package:smart_sheet/widgets/qr_scanner_modal.dart';
 import 'package:smart_sheet/screens/home_screen.dart';
+import 'package:smart_sheet/screens/worker_join_waiting_screen.dart';
 
 class GatekeeperScreen extends StatefulWidget {
   static const String routeName = '/gatekeeper';
@@ -17,6 +21,7 @@ class GatekeeperScreen extends StatefulWidget {
 class _GatekeeperScreenState extends State<GatekeeperScreen> {
   final TextEditingController _codeController = TextEditingController();
   bool _isLoading = false;
+  bool _isScanningQR = false;
 
   @override
   void dispose() {
@@ -175,6 +180,239 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
     );
   }
 
+  /// فتح قارئ QR بجانب حقل إدخال الكود.
+  /// يعمل على منصات الجوال فقط؛ على الديسكتوب/الويب يعرض رسالة ويُبقي
+  /// الإدخال اليدوي متاحاً دون أي تعطيل للشاشة أو الحقل.
+  Future<void> _openQRScanner() async {
+    if (_isScanningQR || _isLoading) return;
+
+    final bool isMobilePlatform = !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.android ||
+            defaultTargetPlatform == TargetPlatform.iOS);
+
+    if (!isMobilePlatform) {
+      _showError(
+          'مسح رموز QR غير مدعوم على هذا الجهاز — الرجاء استخدام الإدخال اليدوي');
+      return;
+    }
+
+    setState(() {
+      _isScanningQR = true;
+    });
+
+    String? result;
+    try {
+      result = await showDialog<String>(
+        context: context,
+        builder: (ctx) => const QRScannerModal(
+          title: 'مسح كود الدخول (QR Code)',
+          subtitle: 'وجّه الكاميرا نحو رمز QR الخاص بالمصنع أو كود الدخول',
+        ),
+      );
+    } catch (_) {
+      // فشل تشغيل الكاميرا — لا نوقف الشاشة، فقط نلغي العملية
+      result = null;
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isScanningQR = false;
+        });
+      }
+    }
+
+    if (!mounted) return;
+    // الإلغاء أو زر الإدخال اليدوي داخل المودال → لا تغيير على الحقل
+    if (result == null || result == 'MANUAL_ENTRY') return;
+
+    await _handleScannedValue(result);
+  }
+
+  /// توجيه القيمة الممسوحة: كود دخول/تفعيل عادي → نفس منطق البوابة،
+  /// أما QR المصنع/طلب الانضمام → مسار طلب الانضمام وشاشة الانتظار.
+  Future<void> _handleScannedValue(String raw) async {
+    final value = raw.trim();
+    if (value.isEmpty) return;
+
+    // 1) كود دخول/تفعيل: موجود في pairing_codes ككود صالح وليس طلب انضمام
+    try {
+      final row = await Supabase.instance.client
+          .from('pairing_codes')
+          .select('factory_id')
+          .eq('code', value)
+          .maybeSingle();
+
+      if (row != null &&
+          !JoinRequestService.isJoinRequestPayload(
+              row['factory_id']?.toString())) {
+        _codeController.text = value;
+        _codeController.selection =
+            TextSelection.collapsed(offset: value.length);
+        await _validateCode();
+        return;
+      }
+    } catch (_) {}
+
+    // 2) غير ذلك: QR مصنع / كود طلب انضمام / كود ربط
+    await _startJoinRequest(value);
+  }
+
+  /// مسار "طلب انضمام" للعمال بعد المسح: حل الكود/QR → جمع الاسم والهاتف →
+  /// إرسال الطلب → عرض شاشة انتظار موافقة مدير المصنع.
+  Future<void> _startJoinRequest(String input) async {
+    final code = input.trim();
+    if (code.isEmpty) return;
+
+    // ✅ الجهاز مرتبط محلياً بمصنع بالفعل — لا ننشئ طلب انضمام جديداً
+    try {
+      const storage = SafeSecureStorage();
+      final isLinked = await storage.read(key: 'is_device_linked');
+      final linkedFactory = await storage.read(key: 'factory_id');
+      if (isLinked == 'true' &&
+          linkedFactory != null &&
+          linkedFactory.trim().isNotEmpty) {
+        debugPrint(
+            '⛔ Gatekeeper._startJoinRequest: الجهاز مرتبط بالفعل ($linkedFactory) — تجاهل المسح');
+        _showError('هذا الجهاز مرتبط بمصنع بالفعل');
+        return;
+      }
+    } catch (_) {}
+
+    setState(() {
+      _isLoading = true;
+    });
+
+    try {
+      final service = JoinRequestService();
+
+      // إذا كان المدخل كود طلب انضمام موجود → شاشة الانتظار مباشرة
+      final status = await service.getRequestStatus(code);
+      final st = status['status']?.toString();
+      if (!mounted) return;
+
+      if (st == 'pending' || st == 'approved') {
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            settings:
+                const RouteSettings(name: WorkerJoinWaitingScreen.routeName),
+            builder: (_) => WorkerJoinWaitingScreen(requestCode: code),
+          ),
+        );
+        return;
+      }
+      if (st == 'rejected') {
+        _showError('تم رفض طلب الانضمام هذا');
+        return;
+      }
+      if (st == 'expired') {
+        _showError('انتهت صلاحية طلب الانضمام — امسح كود المصنع من جديد');
+        return;
+      }
+
+      // QR مصنع أو كود ربط → طلب انضمام جديد
+      final factoryId = await service.resolveFactoryId(code);
+      if (!mounted) return;
+
+      final info = await _showJoinRequestInfoDialog();
+      if (info == null || !mounted) return;
+
+      final requestCode = await service.submitJoinRequest(
+        factoryId: factoryId,
+        name: info['name'],
+        phone: info['phone'],
+      );
+
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          settings:
+              const RouteSettings(name: WorkerJoinWaitingScreen.routeName),
+          builder: (_) => WorkerJoinWaitingScreen(requestCode: requestCode),
+        ),
+      );
+    } catch (e) {
+      debugPrint('❌ Gatekeeper._startJoinRequest: فشل إرسال الطلب | error=$e');
+      _showError(e.toString().replaceFirst('Exception: ', ''));
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+        });
+      }
+    }
+  }
+
+  /// نافذة إدخال بيانات طلب الانضمام (الاسم مطلوب، الهاتف اختياري).
+  Future<Map<String, String>?> _showJoinRequestInfoDialog() async {
+    final nameController = TextEditingController();
+    final phoneController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    return await showDialog<Map<String, String>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.person_add_alt, color: Colors.blue),
+            SizedBox(width: 10),
+            Text('طلب انضمام جديد'),
+          ],
+        ),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'أدخل بياناتك لإرسال طلب انضمامك إلى المصنع. سيقوم مدير المصنع بمراجعة طلبك وتحديد قسمك وصلاحياتك.',
+                style: TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: nameController,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'الاسم الكامل',
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'الاسم مطلوب' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: phoneController,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'رقم الهاتف (اختياري)',
+                ),
+                keyboardType: TextInputType.phone,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.pop(ctx, {
+                  'name': nameController.text.trim(),
+                  'phone': phoneController.text.trim(),
+                });
+              }
+            },
+            style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue, foregroundColor: Colors.white),
+            child: const Text('إرسال الطلب'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
@@ -245,45 +483,86 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
                   ),
                   const SizedBox(height: 32),
 
-                  // TextField
-                  Directionality(
-                    textDirection: TextDirection.ltr,
-                    child: TextField(
-                      controller: _codeController,
-                      style: TextStyle(
-                        fontSize: 22,
-                        letterSpacing: 4,
-                        fontWeight: FontWeight.bold,
-                        color: isDarkMode ? Colors.white : Colors.black87,
-                      ),
-                      textAlign: TextAlign.center,
-                      decoration: InputDecoration(
-                        hintText: '------',
-                        hintStyle: TextStyle(
-                          color:
-                              isDarkMode ? Colors.grey[600] : Colors.grey[400],
-                          letterSpacing: 4,
-                        ),
-                        filled: true,
-                        fillColor: isDarkMode
-                            ? const Color(0xFF2A2A2A)
-                            : const Color(0xFFF8F9FA),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide.none,
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(12),
-                          borderSide: BorderSide(
-                            color: isDarkMode ? Colors.blue[400]! : Colors.blue,
-                            width: 2,
+                  // TextField + QR Scanner Button
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Directionality(
+                          textDirection: TextDirection.ltr,
+                          child: TextField(
+                            controller: _codeController,
+                            style: TextStyle(
+                              fontSize: 22,
+                              letterSpacing: 4,
+                              fontWeight: FontWeight.bold,
+                              color: isDarkMode ? Colors.white : Colors.black87,
+                            ),
+                            textAlign: TextAlign.center,
+                            decoration: InputDecoration(
+                              hintText: '------',
+                              hintStyle: TextStyle(
+                                color: isDarkMode
+                                    ? Colors.grey[600]
+                                    : Colors.grey[400],
+                                letterSpacing: 4,
+                              ),
+                              filled: true,
+                              fillColor: isDarkMode
+                                  ? const Color(0xFF2A2A2A)
+                                  : const Color(0xFFF8F9FA),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide.none,
+                              ),
+                              focusedBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(12),
+                                borderSide: BorderSide(
+                                  color: isDarkMode
+                                      ? Colors.blue[400]!
+                                      : Colors.blue,
+                                  width: 2,
+                                ),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                  vertical: 16, horizontal: 16),
+                            ),
+                            onSubmitted: (_) => _validateCode(),
                           ),
                         ),
-                        contentPadding: const EdgeInsets.symmetric(
-                            vertical: 16, horizontal: 16),
                       ),
-                      onSubmitted: (_) => _validateCode(),
-                    ),
+                      const SizedBox(width: 8),
+                      // QR Scanner Button
+                      SizedBox(
+                        width: 56,
+                        height: 56,
+                        child: Material(
+                          color: isDarkMode
+                              ? const Color(0xFF2A2A2A)
+                              : const Color(0xFFF8F9FA),
+                          borderRadius: BorderRadius.circular(12),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: (_isLoading || _isScanningQR)
+                                ? null
+                                : _openQRScanner,
+                            child: _isScanningQR
+                                ? const Padding(
+                                    padding: EdgeInsets.all(14.0),
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  )
+                                : Icon(
+                                    Icons.qr_code_scanner_rounded,
+                                    size: 28,
+                                    color: isDarkMode
+                                        ? Colors.blue[300]
+                                        : Colors.blue[700],
+                                  ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 32),
 

@@ -1,4 +1,3 @@
-import 'package:smart_sheet/models/flexo_production_report.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -15,10 +14,11 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:smart_sheet/services/safe_secure_storage.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:hive_flutter/hive_flutter.dart';
-import 'package:smart_sheet/models/live_session.dart';
-import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/pairing_service.dart';
+import 'package:smart_sheet/services/join_request_service.dart';
+import 'package:smart_sheet/screens/worker_join_waiting_screen.dart';
+import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum _BackupAction {
@@ -53,6 +53,33 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     super.initState();
     _checkAuthenticationStatus();
     _checkBackupExists();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _resumePendingJoinRequest();
+    });
+  }
+
+  /// استئناف طلب انضمام معلّق (إن وُجد) وعرض شاشة الانتظار مباشرة.
+  Future<void> _resumePendingJoinRequest() async {
+    try {
+      final pending = await JoinRequestService().loadPendingRequest();
+      final code = pending?['code']?.toString();
+      if (code == null || code.isEmpty) return;
+
+      final status = await JoinRequestService().getRequestStatus(code);
+      if (!mounted) return;
+      final s = status['status']?.toString();
+      if (s == 'pending' || s == 'approved') {
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            settings:
+                const RouteSettings(name: WorkerJoinWaitingScreen.routeName),
+            builder: (_) => WorkerJoinWaitingScreen(requestCode: code),
+          ),
+        );
+      } else {
+        await JoinRequestService().clearPendingRequest();
+      }
+    } catch (_) {}
   }
 
   Future<void> _checkAuthenticationStatus() async {
@@ -81,10 +108,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     }
   }
 
+  /// هل هذا الجهاز مرتبط بمصنع (جهاز عامل/مساعد) حتى لو بدون حساب Supabase؟
+  /// يُستخدم للسماح بالاستعادة ضمن نطاق المصنع دون تسجيل دخول.
+  bool get _isLinkedToFactory => context.read<AuthService>().isDeviceLinked;
+
   Future<void> _checkBackupExists() async {
     try {
-      final user = Supabase.instance.client.auth.currentUser;
-      if (user == null) return;
+      final factoryId = await SupabaseManager.getFactoryId();
+      if (factoryId == null) return;
 
       final backups = await _backupService.listBackups();
       final backupExists = backups.any((file) => file.name.endsWith('.zip'));
@@ -153,7 +184,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Future<void> _handleCloudRestore() async {
     final user = Supabase.instance.client.auth.currentUser;
-    if (user == null) {
+    // جهاز مرتبط بمصنع (عامل/مساعد) يمكنه استعادة نسخة المصنع دون تسجيل دخول
+    if (user == null && !_isLinkedToFactory) {
       if (mounted) {
         UIUtils.showInfoSnackBar(
           message: "يجب تسجيل الدخول أولاً",
@@ -795,6 +827,26 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Widget _buildUploadButton() {
     if (!_isAuthenticated) {
+      // جهاز عامل مرتبط بمصنع: لا نظهر "تسجيل الدخول مطلوب" — الرفع يبقى
+      // محظوراً لأنه يتطلب صلاحية/موافقة المدير (حساب مسجل).
+      if (_isLinkedToFactory) {
+        return ElevatedButton.icon(
+          onPressed: null,
+          icon: const Icon(Icons.cloud_off),
+          label: const Text(
+            'الرفع للسحابة متاح للمدير فقط',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 56),
+            backgroundColor: Colors.grey,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        );
+      }
       return ElevatedButton.icon(
         onPressed: () {
           UIUtils.showInfoSnackBar(
@@ -849,9 +901,13 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Widget _buildRestoreButton() {
     final isRestoring = _activeAction == _BackupAction.cloudRestore;
+    // الاستعادة متاحة للمستخدم المسجل أو لأي جهاز مرتبط بمصنع
+    final canRestore = _isAuthenticated || _isLinkedToFactory;
 
     return ElevatedButton.icon(
-      onPressed: (_isBusy || !_hasBackup) ? null : _handleCloudRestore,
+      onPressed: (_isBusy || !_hasBackup || !canRestore)
+          ? null
+          : _handleCloudRestore,
       icon: isRestoring
           ? const SizedBox(
               width: 20,
@@ -943,15 +999,42 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       );
     }
 
-    // 2. الجزء الخاص بالمدير (Admin) - يظهر دائماً خيار التوليد
+    // 2. الجزء الخاص بالمدير (Admin)
     if (isAdmin) {
+      // إذا لم يكن مرتبطاً، يظهر خيار إعادة الربط
+      if (!isLinked) {
+        final isLinking = _activeAction == _BackupAction.linkFactory;
+        return ElevatedButton.icon(
+          onPressed: _isBusy ? null : _openQRScanner,
+          icon: isLinking
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Icon(Icons.qr_code_scanner),
+          label: Text(
+            isLinking ? 'جاري الربط...' : 'ربط بالمصنع (QR أو كود)',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 56),
+            backgroundColor: Colors.green,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(8),
+            ),
+          ),
+        );
+      }
+
+      // إذا كان مرتبطاً، يظهر خيار التوليد
       final isGenerating = _activeAction == _BackupAction.generateCode;
       return Column(
         children: [
-          if (isLinked) ...[
-            _buildLinkedStatusBox(currentFactoryId ?? '', isAdmin),
-            const SizedBox(height: 16),
-          ],
+          _buildLinkedStatusBox(currentFactoryId ?? '', isAdmin),
+          const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: _isBusy ? null : _showAdminQRCode,
             icon: isGenerating
@@ -1014,91 +1097,9 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
               ),
             ],
           ),
-          if (!isAdmin) ...[
-            const SizedBox(height: 16),
-            Align(
-              alignment: Alignment.center,
-              child: ElevatedButton.icon(
-                onPressed: _handleUnlink,
-                icon: const Icon(Icons.link_off, size: 20),
-                label: const Text('فك ارتباط هذا الجهاز',
-                    style: TextStyle(fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: Colors.red,
-                  foregroundColor: Colors.white,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                ),
-              ),
-            ),
-          ],
         ],
       ),
     );
-  }
-
-  Future<void> _handleUnlink() async {
-    final authService = context.read<AuthService>();
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Row(
-          children: [
-            Icon(Icons.warning_amber_rounded, color: Colors.red),
-            SizedBox(width: 8),
-            Text('⚠️ فك الارتباط', style: TextStyle(color: Colors.red)),
-          ],
-        ),
-        content: const Text(
-            'هل أنت متأكد من فك الارتباط؟ سيتم حذف كافة البيانات المحلية (التقارير، العمال، المقاسات) من هذا الجهاز وإيقاف المزامنة فوراً.'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('إلغاء')),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.red, foregroundColor: Colors.white),
-            child: const Text('فك الارتباط الآن'),
-          ),
-        ],
-      ),
-    );
-
-    if (confirmed == true) {
-      // تفريغ القواعد المحلية
-      try {
-        if (Hive.isBoxOpen('flexo_live_sessions')) {
-          await Hive.box<LiveSession>('flexo_live_sessions').clear();
-        }
-        if (Hive.isBoxOpen('savedSheetSizes')) {
-          await Hive.box('savedSheetSizes').clear();
-        }
-        if (Hive.isBoxOpen('workers_flexo')) {
-          await Hive.box<Worker>('workers_flexo').clear();
-        }
-        if (Hive.isBoxOpen('flexo_production_reports_box')) {
-          await Hive.box<FlexoProductionReport>('flexo_production_reports_box')
-              .clear();
-        }
-        if (Hive.isBoxOpen('sync_queue')) await Hive.box('sync_queue').clear();
-        debugPrint('🧹 تم تفريغ جميع قواعد البيانات المحلية بنجاح.');
-      } catch (e) {
-        debugPrint('❌ فشل تفريغ القواعد المحلية: $e');
-      }
-
-      await authService.unlinkFactory();
-
-      if (mounted) {
-        UIUtils.showInfoSnackBar(
-          message: "تم فك ارتباط الجهاز ومسح البيانات بنجاح",
-          backgroundColor: Colors.redAccent,
-          icon: Icons.delete_sweep,
-        );
-      }
-    }
   }
 
   Future<void> _showAdminQRCode() async {
@@ -1251,48 +1252,200 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
     }
 
     if (result != null && result.isNotEmpty && result != 'MANUAL_ENTRY') {
-      setState(() {
-        _activeAction = _BackupAction.linkFactory;
-        _message = 'جاري ربط الحساب بالمصنع...';
-      });
+      // المدير (Factory Admin / Super Admin) يحتفظ بالربط الفوري كسابق،
+      // بينما العمال يمرون الآن بمسار "طلب انضمام" بانتظار موافقة المدير.
+      final bool canInstantLink = PermissionHelper.isFactoryAdmin ||
+          (Supabase.instance.client.auth.currentUser?.email
+                  ?.toLowerCase()
+                  .trim() ==
+              PermissionHelper.superAdminEmail.toLowerCase());
 
-      try {
-        final error = await authService.linkToFactory(result);
+      if (canInstantLink) {
+        setState(() {
+          _activeAction = _BackupAction.linkFactory;
+          _message = 'جاري ربط الحساب بالمصنع...';
+        });
 
-        if (!mounted) return;
+        try {
+          final error = await authService.linkToFactory(result);
 
-        if (error == null) {
-          UIUtils.showInfoSnackBar(
-            message: "تم الربط بنجاح! يتم الآن تحديث البيانات.",
-            backgroundColor: Colors.green,
-            icon: Icons.check_circle_outline,
-          );
-          await authService.refreshUserData();
-          await _checkBackupExists();
-        } else {
-          UIUtils.showInfoSnackBar(
-            message: error,
-            backgroundColor: Colors.red,
-            icon: Icons.error_outline,
-          );
+          if (!mounted) return;
+
+          if (error == null) {
+            UIUtils.showInfoSnackBar(
+              message: "تم الربط بنجاح! يتم الآن تحديث البيانات.",
+              backgroundColor: Colors.green,
+              icon: Icons.check_circle_outline,
+            );
+            await authService.refreshUserData();
+            await _checkBackupExists();
+          } else {
+            UIUtils.showInfoSnackBar(
+              message: error,
+              backgroundColor: Colors.red,
+              icon: Icons.error_outline,
+            );
+          }
+        } catch (e) {
+          if (mounted) {
+            UIUtils.showInfoSnackBar(
+              message: "حدث خطأ أثناء الربط: $e",
+              backgroundColor: Colors.red,
+              icon: Icons.error_outline,
+            );
+          }
+        } finally {
+          if (mounted) {
+            setState(() {
+              _activeAction = _BackupAction.none;
+              _message = null;
+            });
+          }
         }
-      } catch (e) {
-        if (mounted) {
-          UIUtils.showInfoSnackBar(
-            message: "حدث خطأ أثناء الربط: $e",
-            backgroundColor: Colors.red,
-            icon: Icons.error_outline,
-          );
-        }
-      } finally {
+      } else {
+        await _startJoinRequest(result);
+      }
+    }
+  }
+
+  /// مسار "طلب انضمام" للعمال: حل الكود/QR → جمع الاسم والهاتف →
+  /// إرسال الطلب → عرض شاشة انتظار موافقة مدير المصنع.
+  Future<void> _startJoinRequest(String input) async {
+    setState(() {
+      _activeAction = _BackupAction.linkFactory;
+      _message = 'جاري إرسال طلب الانضمام...';
+    });
+
+    try {
+      final service = JoinRequestService();
+      final factoryId = await service.resolveFactoryId(input);
+
+      if (!mounted) return;
+
+      final info = await _showJoinRequestInfoDialog();
+      if (info == null) {
         if (mounted) {
           setState(() {
             _activeAction = _BackupAction.none;
             _message = null;
           });
         }
+        return;
+      }
+
+      final requestCode = await service.submitJoinRequest(
+        factoryId: factoryId,
+        name: info['name'],
+        phone: info['phone'],
+      );
+
+      if (!mounted) return;
+
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          settings:
+              const RouteSettings(name: WorkerJoinWaitingScreen.routeName),
+          builder: (_) => WorkerJoinWaitingScreen(requestCode: requestCode),
+        ),
+      );
+
+      if (mounted) {
+        await _checkBackupExists();
+      }
+    } catch (e) {
+      debugPrint(
+          '❌ BackupRestore._startJoinRequest: فشل إرسال الطلب | error=$e');
+      if (mounted) {
+        UIUtils.showInfoSnackBar(
+          message: e.toString().replaceFirst('Exception: ', ''),
+          backgroundColor: Colors.red,
+          icon: Icons.error_outline,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _activeAction = _BackupAction.none;
+          _message = null;
+        });
       }
     }
+  }
+
+  /// نافذة إدخال بيانات طلب الانضمام (الاسم مطلوب، الهاتف اختياري).
+  Future<Map<String, String>?> _showJoinRequestInfoDialog() async {
+    final userEmail = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final emailPrefix =
+        userEmail.contains('@') ? userEmail.split('@').first : userEmail;
+
+    final nameController = TextEditingController(text: emailPrefix);
+    final phoneController = TextEditingController();
+    final formKey = GlobalKey<FormState>();
+
+    return await showDialog<Map<String, String>>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.person_add_alt, color: Colors.blue),
+            SizedBox(width: 10),
+            Text('طلب انضمام جديد'),
+          ],
+        ),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'أدخل بياناتك لإرسال طلب انضمامك إلى المصنع. سيقوم مدير المصنع بمراجعة طلبك وتحديد قسمك وصلاحياتك.',
+                style: TextStyle(fontSize: 13, color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              TextFormField(
+                controller: nameController,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'الاسم الكامل',
+                ),
+                validator: (v) =>
+                    (v == null || v.trim().isEmpty) ? 'الاسم مطلوب' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: phoneController,
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
+                  labelText: 'رقم الهاتف (اختياري)',
+                ),
+                keyboardType: TextInputType.phone,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('إلغاء'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.pop(ctx, {
+                  'name': nameController.text.trim(),
+                  'phone': phoneController.text.trim(),
+                });
+              }
+            },
+            style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.blue, foregroundColor: Colors.white),
+            child: const Text('إرسال الطلب'),
+          ),
+        ],
+      ),
+    );
   }
 }
 

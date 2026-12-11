@@ -4,7 +4,7 @@ import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart' as g_sign_in;
 import 'package:hive/hive.dart';
-import 'package:win32_registry/win32_registry.dart';
+import 'package:smart_sheet/services/windows_protocol_registration.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/user_state.dart';
@@ -80,26 +80,7 @@ class AuthService extends ChangeNotifier {
     final exePath = Platform.resolvedExecutable;
     final command = '"$exePath" "%1"';
 
-    final software = Registry.currentUser.createKey('Software');
-    final classes = software.createKey('Classes');
-    final protocol = classes.createKey('smartsheet');
-    final shell = protocol.createKey('shell');
-    final open = shell.createKey('open');
-    final commandKey = open.createKey('command');
-
-    try {
-      protocol.createValue(
-          const RegistryValue.string('', 'URL:SmartSheet Protocol'));
-      protocol.createValue(const RegistryValue.string('URL Protocol', ''));
-      commandKey.createValue(RegistryValue.string('', command));
-    } finally {
-      commandKey.close();
-      open.close();
-      shell.close();
-      protocol.close();
-      classes.close();
-      software.close();
-    }
+    await registerSmartSheetUrlProtocol(command);
   }
 
   Future<void> _handleWindowsOAuthCallback(Uri uri) async {
@@ -155,8 +136,17 @@ class AuthService extends ChangeNotifier {
           Hive.box('settings').get('is_user_logged_in', defaultValue: false) ==
               true;
       if (!isLocalLoggedIn) {
-        _state = UserState.unauthenticated();
-        _clearUserData();
+        unawaited(() async {
+          // ✅ جهاز عامل مرتبط محلياً (Hot Restart بدون جلسة Auth):
+          // الحفاظ على الربط وتثبيت الدور employee بدل المسح.
+          if (await _isLocallyLinkedWorkerDevice()) {
+            await _restoreLinkedWorkerSession();
+            return;
+          }
+          _state = UserState.unauthenticated();
+          _clearUserData();
+          notifyListeners();
+        }());
       }
     }
     notifyListeners();
@@ -210,12 +200,66 @@ class AuthService extends ChangeNotifier {
         });
       }
     } else {
-      debugPrint(
-          '🔍 AuthService: Not logged in locally and no session. Logging out.');
-      _state = UserState.unauthenticated();
-      _clearUserData();
+      unawaited(() async {
+        // ✅ لا توجد جلسة Auth ولا تسجيل دخول محلي — لكن إن كان هذا
+        // "جهاز عامل" مرتبطاً محلياً (is_device_linked + factory_id +
+        // linked_worker_email) فلا نسجّل الخروج ولا نمسح الربط بعد Hot Restart.
+        if (await _isLocallyLinkedWorkerDevice()) {
+          debugPrint(
+              '✅ AuthService._checkInitialSession: جهاز عامل مرتبط محلياً — الحفاظ على الربط وتثبيت الدور employee.');
+          await _restoreLinkedWorkerSession();
+          return;
+        }
+        debugPrint(
+            '🔍 AuthService: Not logged in locally and no session. Logging out.');
+        _state = UserState.unauthenticated();
+        _clearUserData();
+        notifyListeners();
+      }());
     }
     notifyListeners();
+  }
+
+  /// يتحقق مما إذا كان هذا الجهاز مرتبطاً محلياً كـ "جهاز عامل":
+  /// is_device_linked == true مع factory_id و linked_worker_email غير فارغين.
+  Future<bool> _isLocallyLinkedWorkerDevice() async {
+    try {
+      const storage = SafeSecureStorage();
+      final linked = await storage.read(key: 'is_device_linked');
+      if (linked == null || linked.trim().toLowerCase() != 'true') {
+        return false;
+      }
+      final fId = await storage.read(key: 'factory_id');
+      if (fId == null || fId.trim().isEmpty) return false;
+      final wEmail = await storage.read(key: 'linked_worker_email');
+      return wEmail != null && wEmail.trim().isNotEmpty;
+    } catch (e) {
+      debugPrint('⚠️ AuthService._isLocallyLinkedWorkerDevice: $e');
+      return false;
+    }
+  }
+
+  /// يعيد تثبيت جلسة "جهاز العامل" بعد Hot Restart: يستعيد factory_id
+  /// ويثبّت الدور employee ويحافظ على مفاتيح الربط دون أي مسح.
+  Future<void> _restoreLinkedWorkerSession() async {
+    try {
+      const storage = SafeSecureStorage();
+      final fId = await storage.read(key: 'factory_id');
+      if (fId != null && fId.trim().isNotEmpty) {
+        _factoryId = fId.trim();
+        if (Hive.isBoxOpen('settings')) {
+          Hive.box('settings').put('factory_id', _factoryId);
+        }
+      }
+      await storage.write(key: 'user_role', value: 'employee');
+      if (Hive.isBoxOpen('settings')) {
+        Hive.box('settings').put('user_role', 'employee');
+      }
+      _state = _state.copyWith(role: 'employee');
+      notifyListeners();
+    } catch (e) {
+      debugPrint('⚠️ AuthService._restoreLinkedWorkerSession: $e');
+    }
   }
 
   /// معالجة تبديل المصنع ومسح البيانات القديمة بأمان مع منع الاستدعاء المتوازي
@@ -270,58 +314,134 @@ class AuthService extends ChangeNotifier {
     }
   }
 
+  /// 🔍 يبحث في جدول factories عن مصنع يكون فيه [email] مسجلاً كـ manager_email.
+  /// يعيد سجل المصنع أو null، ويطبع لوج واضح يوضح نتيجة الاستعلام أو سبب الفشل
+  /// (RLS / انقطاع شبكة / عدم وجود قيمة مطابقة ... إلخ).
+  Future<Map<String, dynamic>?> _findManagedFactory(String email,
+      {String tag = 'AuthService'}) async {
+    try {
+      debugPrint(
+          '🔍 $tag: استعلام factories WHERE manager_email ILIKE "${email.trim()}"');
+      final rows = await _supabaseClient
+          .from('factories')
+          .select('factory_id, status, manager_email')
+          .ilike('manager_email', email.trim())
+          .limit(1);
+
+      if (rows.isEmpty) {
+        debugPrint(
+            'ℹ️ $tag: لا يوجد مصنع بـ manager_email="${email.trim()}" (0 صفوف — تحقق من قيمة manager_email في جدول factories أو من سياسات RLS)');
+        return null;
+      }
+
+      final row = Map<String, dynamic>.from(rows.first as Map);
+      debugPrint(
+          '🔍 $tag: تم العثور على مصنع | factory_id=${row['factory_id']} | status=${row['status']} | manager_email=${row['manager_email']}');
+      return row;
+    } catch (e) {
+      debugPrint(
+          '⚠️ $tag: فشل استعلام factories عن manager_email="${email.trim()}" | error=$e');
+      return null;
+    }
+  }
+
   Future<void> _fetchAndStoreUserData(String userId,
       {bool checkDeviceLink = true}) async {
     try {
       const storage = SafeSecureStorage();
       final currentUserEmail = _supabaseClient.auth.currentUser?.email;
 
-      // 🚨 0. فحص ما إذا كان المستخدم الحالي هو مدير لأحد المصانع عبر بريده الإلكتروني
-      if (currentUserEmail != null && currentUserEmail.isNotEmpty) {
-        try {
-          final managerFactory = await _supabaseClient
-              .from('factories')
-              .select('factory_id')
-              .eq('manager_email', currentUserEmail)
-              .maybeSingle();
+      debugPrint('🚀 ========== AuthService._fetchAndStoreUserData START ==========');
+      debugPrint('🔍 userId: $userId');
+      debugPrint('🔍 currentUserEmail: $currentUserEmail');
+      debugPrint('🔍 checkDeviceLink: $checkDeviceLink');
 
-          if (managerFactory != null) {
-            final mfId = managerFactory['factory_id'].toString();
-
-            // إنشاء أو تحديث الملف الشخصي ليكون مديراً لهذا المصنع
-            await _supabaseClient.from('profiles').upsert({
-              'id': userId,
-              'email': currentUserEmail,
-              'factory_id': mfId,
-              'role': 'admin',
-              'status': 'active'
-            });
-            debugPrint(
-                '✅ AuthService: User is a factory manager! Assigned admin role for factory $mfId.');
-          }
-        } catch (e) {
-          debugPrint(
-              '⚠️ AuthService: Error checking/assigning manager role: $e');
-        }
-      }
-
+      // جلب profile أولاً لاستخدامه في الفحوصات اللاحقة
+      debugPrint('📝 جلب profile من جدول profiles...');
       final response = await _supabaseClient
           .from('profiles')
           .select('factory_id, role, status')
           .eq('id', userId)
           .maybeSingle();
 
+      debugPrint('📝 profile response: ${response != null ? "FOUND" : "NULL"}');
       if (response != null) {
-        final role =
-            response['role']?.toString().trim().toLowerCase() ?? 'employee';
+        debugPrint('📝 profile data: factory_id=${response['factory_id']}, role=${response['role']}, status=${response['status']}');
+      }
+
+      // 🚨 0. فحص ما إذا كان المستخدم الحالي هو مدير لأحد المصانع عبر بريده الإلكتروني
+      // ✅ السماح للمدير الجديد بأخذ الدور بغض النظر عن factory_id السابق في profile
+      bool isFactoryManager = false;
+      String? managerFactoryId;
+
+      if (currentUserEmail != null && currentUserEmail.isNotEmpty) {
+        final managerFactory =
+            await _findManagedFactory(currentUserEmail, tag: 'AuthService');
+
+        if (managerFactory != null) {
+          final factoryStatus = managerFactory['status']?.toString();
+          debugPrint(
+              '🔍 AuthService: البريد مطابق لـ manager_email | factory_id=${managerFactory['factory_id']} | status=$factoryStatus');
+
+          if (factoryStatus == 'active') {
+            managerFactoryId = managerFactory['factory_id']?.toString();
+            isFactoryManager = true;
+
+            // نقوم بتحديث profile دائماً إذا كان البريد مطابقاً لـ manager_email
+            // هذا يسمح للمدير الجديد بأخذ الدور حتى لو كان لديه profile سابق بمصنع مختلف
+            try {
+              debugPrint('📝 AuthService: جاري upsert profile في profiles...');
+              await _supabaseClient.from('profiles').upsert({
+                'id': userId,
+                'email': currentUserEmail,
+                'factory_id': managerFactoryId,
+                'role': 'admin',
+                'status': 'active'
+              });
+              debugPrint(
+                  '✅ AuthService: User is a factory manager! Upserted profile with admin role for factory $managerFactoryId.');
+            } catch (upsertErr) {
+              debugPrint(
+                  '⚠️ AuthService: Failed to upsert profile for manager: $upsertErr');
+              // نستمر حتى لو فشل upsert - سنعين الدور محلياً
+            }
+          } else {
+            debugPrint(
+                '⚠️ AuthService: البريد يطابق manager_email لكن المصنع غير نشط (status=$factoryStatus)');
+          }
+        }
+      }
+
+      debugPrint('📝 isFactoryManager: $isFactoryManager');
+      debugPrint('📝 managerFactoryId: $managerFactoryId');
+
+      if (response != null) {
+        // ✅ إذا كان المستخدم مدير مصنع، نأخذ الدور من ذلك (يستدعي التحديث أعلاه)
+        // وإلا نأخذ الدور من profile من السيرفر
+        final role = isFactoryManager
+            ? 'admin'
+            : (response['role']?.toString().trim().toLowerCase() ?? 'employee');
+        debugPrint('📝 role to save: $role (isFactoryManager=$isFactoryManager)');
+
+        debugPrint('📝 حفظ user_role في SafeSecureStorage...');
         await storage.write(key: 'user_role', value: role);
         if (Hive.isBoxOpen('settings')) {
+          debugPrint('📝 حفظ user_role في Hive settings...');
           Hive.box('settings').put('user_role', role);
         }
 
-        final fetchedFactoryId = response['factory_id']?.toString();
+        // ✅ إذا كان المستخدم مدير مصنع (manager_email) فـ factory_id الفعلي هو
+        // مصنعه هو — وليس القيمة القديمة في profile (قد تكون null أو مصنعاً قديماً).
+        final fetchedFactoryId = (isFactoryManager && managerFactoryId != null)
+            ? managerFactoryId
+            : response['factory_id']?.toString();
         final userEmail = _supabaseClient.auth.currentUser?.email;
-        final status = response['status']?.toString() ?? 'active';
+        final status = isFactoryManager
+            ? 'active'
+            : (response['status']?.toString() ?? 'active');
+
+        debugPrint(
+            '📝 profile.factory_id=${response['factory_id']} | effective fetchedFactoryId=$fetchedFactoryId | isFactoryManager=$isFactoryManager | userEmail: $userEmail | status: $status');
 
         // 🚨 0. فحص حالة الحساب (إيقاف مؤقت)
         if (status == 'suspended') {
@@ -511,12 +631,16 @@ class AuthService extends ChangeNotifier {
         }
 
         _factoryId = fetchedFactoryId;
+        debugPrint('📝 _factoryId (fetchedFactoryId): $_factoryId');
         if (_factoryId != null) {
+          debugPrint('📝 حفظ factory_id في SafeSecureStorage: $_factoryId');
           await storage.write(key: 'factory_id', value: _factoryId!);
           if (Hive.isBoxOpen('pairing_vault')) {
+            debugPrint('📝 حفظ factory_id in pairing_vault: $_factoryId');
             await Hive.box('pairing_vault').put('factory_id', _factoryId!);
           }
           if (Hive.isBoxOpen('settings')) {
+            debugPrint('📝 حفظ factory_id in Hive settings: $_factoryId');
             await Hive.box('settings').put('factory_id', _factoryId!);
           }
         }
@@ -532,15 +656,19 @@ class AuthService extends ChangeNotifier {
         }
 
         _state = _state.copyWith(role: role);
+        debugPrint('📝 _state.role updated to: ${_state.role}');
 
         if (Hive.isBoxOpen('settings')) {
           Hive.box('settings').put('is_user_logged_in', true);
         }
 
         notifyListeners();
+        debugPrint('📝 notifyListeners() called');
 
         // تفعيل Real-time channels والمزامنة المبدئية بعد تخزين factory_id
+        debugPrint('📝 calling SyncService.instance.initialize()...');
         await SyncService.instance.initialize();
+        debugPrint('✅ SyncService.instance.initialize() completed');
 
         // 🔔 رفع FCM Token للعامل بعد التهيئة الناجحة (Android فقط)
         // نُرسل التوكن بعد المزامنة لضمان وجود سجل العامل في Supabase
@@ -554,11 +682,47 @@ class AuthService extends ChangeNotifier {
 
         final localFactoryId = await storage.read(key: 'factory_id');
 
-        if (localFactoryId == null) {
+        // ✅ الأولوية لمدير المصنع (manager_email): الفحص تم مسبقاً في أعلى
+        // الدالة، لذا يُعيَّن الدور admin والمصنع الصحيح فوراً حتى لو كان
+        // profile مفقوداً/محجوباً بـ RLS أو وُجد factory_id محلي قديم.
+        if (isFactoryManager && managerFactoryId != null) {
           debugPrint(
-              'ℹ️ AuthService: حساب جديد. السماح بالدخول وتعيين role كـ employee.');
+              '✅ (else) isFactoryManager=true | managerFactoryId=$managerFactoryId');
+          // المدير الجديد - تعيين الدور والـ factory_id
+          _factoryId = managerFactoryId;
+          _state = _state.copyWith(role: 'admin');
+          debugPrint('📝 (else) _factoryId=$_factoryId | _state.role=admin');
+
+          debugPrint('📝 (else) حفظ user_role في SafeSecureStorage: admin');
+          await storage.write(key: 'user_role', value: 'admin');
+          debugPrint('📝 (else) حفظ factory_id في SafeSecureStorage: $managerFactoryId');
+          await storage.write(key: 'factory_id', value: managerFactoryId);
+
+          if (Hive.isBoxOpen('settings')) {
+            debugPrint('📝 (else) حفظ user_role في Hive settings: admin');
+            Hive.box('settings').put('user_role', 'admin');
+            debugPrint('📝 (else) حفظ factory_id في Hive settings: $managerFactoryId');
+            Hive.box('settings').put('factory_id', managerFactoryId);
+            Hive.box('settings').put('is_user_logged_in', true);
+          }
+          if (Hive.isBoxOpen('pairing_vault')) {
+            debugPrint('📝 (else) حفظ factory_id in pairing_vault: $managerFactoryId');
+            await Hive.box('pairing_vault').put('factory_id', managerFactoryId);
+          }
+
+          notifyListeners();
+          debugPrint('📝 (else) notifyListeners() called');
+
+          // تفعيل Real-time channels والمزامنة المبدئية
+          debugPrint('📝 (else) calling SyncService.instance.initialize()...');
+          await SyncService.instance.initialize();
+          debugPrint('✅ (else) SyncService.instance.initialize() completed');
+        } else if (localFactoryId == null) {
+          debugPrint(
+              'ℹ️ (else) AuthService: حساب جديد. السماح بالدخول وتعيين role كـ employee.');
           _factoryId = null;
           _state = _state.copyWith(role: 'employee');
+          debugPrint('📝 (else) _factoryId=null | _state.role=employee');
 
           if (Hive.isBoxOpen('settings')) {
             Hive.box('settings').put('is_user_logged_in', true);
@@ -585,15 +749,74 @@ class AuthService extends ChangeNotifier {
             await const SafeSecureStorage().read(key: 'factory_id');
 
         if (localFactoryId == null) {
-          debugPrint(
-              'ℹ️ AuthService: حساب جديد (Caught Exception). السماح بالدخول وتعيين role كـ employee.');
-          _factoryId = null;
-          _state = _state.copyWith(role: 'employee');
+          // 🚨 التحقق من جدول factories: هل هذا البريد مسجل كـ manager_email لمصنع نشط؟
+          bool isFactoryManager = false;
+          String? managerFactoryId;
+          final currentUserEmail = _supabaseClient.auth.currentUser?.email;
 
-          if (Hive.isBoxOpen('settings')) {
-            Hive.box('settings').put('is_user_logged_in', true);
+          if (currentUserEmail != null && currentUserEmail.isNotEmpty) {
+            final managerFactory = await _findManagedFactory(
+                currentUserEmail,
+                tag: 'AuthService (PGRST116)');
+
+            if (managerFactory != null) {
+              final factoryStatus = managerFactory['status']?.toString();
+              debugPrint(
+                  '🔍 AuthService (PGRST116): العثور على مصنع | factory_id=${managerFactory['factory_id']} | status=$factoryStatus');
+              if (factoryStatus == 'active') {
+                managerFactoryId = managerFactory['factory_id']?.toString();
+                isFactoryManager = true;
+
+                // إنشاء profile للمدير الجديد
+                await _supabaseClient.from('profiles').upsert({
+                  'id': userId,
+                  'email': currentUserEmail,
+                  'factory_id': managerFactoryId,
+                  'role': 'admin',
+                  'status': 'active'
+                });
+                debugPrint(
+                    '✅ AuthService (PGRST116): User is a factory manager! Created profile with admin role for factory $managerFactoryId.');
+              } else {
+                debugPrint(
+                    '⚠️ AuthService (PGRST116): User email matches manager_email but factory is not active (status=$factoryStatus).');
+              }
+            }
           }
-          notifyListeners();
+
+          if (isFactoryManager && managerFactoryId != null) {
+            // المدير الجديد - تعيين الدور والـ factory_id
+            _factoryId = managerFactoryId;
+            _state = _state.copyWith(role: 'admin');
+
+            const storage = SafeSecureStorage();
+            await storage.write(key: 'user_role', value: 'admin');
+            await storage.write(key: 'factory_id', value: managerFactoryId);
+
+            if (Hive.isBoxOpen('settings')) {
+              Hive.box('settings').put('user_role', 'admin');
+              Hive.box('settings').put('factory_id', managerFactoryId);
+              Hive.box('settings').put('is_user_logged_in', true);
+            }
+            if (Hive.isBoxOpen('pairing_vault')) {
+              await Hive.box('pairing_vault').put('factory_id', managerFactoryId);
+            }
+
+            notifyListeners();
+
+            // تفعيل Real-time channels والمزامنة المبدئية
+            await SyncService.instance.initialize();
+          } else {
+            debugPrint(
+                'ℹ️ AuthService: حساب جديد (Caught Exception). السماح بالدخول وتعيين role كـ employee.');
+            _factoryId = null;
+            _state = _state.copyWith(role: 'employee');
+
+            if (Hive.isBoxOpen('settings')) {
+              Hive.box('settings').put('is_user_logged_in', true);
+            }
+            notifyListeners();
+          }
         } else {
           await KillSwitchService.instance.forceLogout(
             reason:
@@ -777,7 +1000,11 @@ class AuthService extends ChangeNotifier {
   }
 
   /// 🔗 ربط الموظف بمصنع جديد عبر QR Code أو كود يدوي
-  Future<String?> linkToFactory(String inputCode) async {
+  ///
+  /// [joinRequestCode] = كود طلب الانضمام (إن وُجد) — يُمرَّر لـ
+  /// KillSwitchService.registerDevice لتجربة RPC link_approved_worker_device أولاً.
+  Future<String?> linkToFactory(String inputCode,
+      {String? joinRequestCode}) async {
     _state = _state.copyWith(isLoading: true, errorMessage: null);
     notifyListeners();
 
@@ -814,6 +1041,7 @@ class AuthService extends ChangeNotifier {
         await KillSwitchService.instance.registerDevice(
           email: user.email!,
           factoryId: factoryId,
+          joinRequestCode: joinRequestCode,
         );
       }
 
@@ -827,6 +1055,106 @@ class AuthService extends ChangeNotifier {
       _state = _state.copyWith(isLoading: false, errorMessage: 'فشل الربط: $e');
       notifyListeners();
       return 'فشل الربط: $e';
+    }
+  }
+
+  /// 🔗 ربط الجهاز بمصنع على مستوى الجهاز (Device Link) — للعامل غير
+  /// المسجل دخولاً (currentUser == null) بعد اعتماد طلب انضمامه.
+  ///
+  /// يحفظ factory_id و is_device_linked و بريد العامل الوهمي محلياً في نفس
+  /// طبقات التخزين التي يستخدمها مسار الحسابات (SafeSecureStorage →
+  /// SharedPreferences + pairing_vault + settings)، ثم يسجّل الجهاز في سجل
+  /// العامل بالسحابة (best-effort) ويُفعّل المزامنة — كل ذلك دون أي تعديل
+  /// على قاعدة البيانات أو سياساتها، ودون المساس بمسار الحسابات المسجلة.
+  Future<String?> linkDeviceToFactory({
+    required String factoryId,
+    String? workerEmail,
+    String? workerName,
+    String? joinRequestCode,
+  }) async {
+    try {
+      final cleanFactoryId = factoryId.trim();
+      if (cleanFactoryId.isEmpty) {
+        throw Exception('معرّف المصنع فارغ');
+      }
+
+      debugPrint(
+          '🔗 AuthService.linkDeviceToFactory: بدء | factoryId=$cleanFactoryId | workerEmail=$workerEmail | workerName=$workerName | joinRequestCode=$joinRequestCode');
+
+      const storage = SafeSecureStorage();
+      // حفظ اسم العامل المعروض في الواجهة (AppDrawer) إن توفّر
+      final cleanWorkerName = workerName?.trim() ?? '';
+      if (cleanWorkerName.isNotEmpty) {
+        await storage.write(
+            key: 'linked_worker_name', value: cleanWorkerName);
+      }
+      await storage.write(key: 'factory_id', value: cleanFactoryId);
+      await storage.write(key: 'is_device_linked', value: 'true');
+      await storage.write(key: 'user_role', value: 'employee');
+      if (workerEmail != null && workerEmail.trim().isNotEmpty) {
+        await storage.write(
+            key: 'linked_worker_email', value: workerEmail.trim());
+      }
+
+      // ✅ تفعيل بوابة الجهاز (Gatekeeper bypass) — بدونها يعود التطبيق
+      // إلى شاشة إدخال QR/الكود بعد Hot Restart رغم نجاح الربط.
+      // SafeSecureStorage.write يزامن تلقائياً: SharedPreferences +
+      // pairing_vault + FlutterSecureStorage. نضيف settings للتوافق الرجعي.
+      await storage.write(key: 'is_device_unlocked', value: 'true');
+      await storage.write(key: 'has_valid_code', value: 'true');
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('is_device_unlocked', true);
+        await prefs.setBool('has_valid_code', true);
+      } catch (_) {}
+      if (Hive.isBoxOpen(SafeSecureStorage.pairingVaultBoxName)) {
+        final vaultBox = Hive.box(SafeSecureStorage.pairingVaultBoxName);
+        await vaultBox.put('is_device_unlocked', true);
+        await vaultBox.put('has_valid_code', true);
+      }
+      if (Hive.isBoxOpen('settings')) {
+        final settingsBox = Hive.box('settings');
+        await settingsBox.put('is_device_unlocked', true);
+        await settingsBox.put('has_valid_code', true);
+      }
+
+      _factoryId = cleanFactoryId;
+      notifyListeners();
+
+      // ✅ لوج تشخيصي: إعادة قراءة كل مفاتيح الربط بعد الحفظ مباشرة
+      try {
+        final fId = await storage.read(key: 'factory_id');
+        final linked = await storage.read(key: 'is_device_linked');
+        final wEmail = await storage.read(key: 'linked_worker_email');
+        final unlocked = await storage.read(key: 'is_device_unlocked');
+        final validCode = await storage.read(key: 'has_valid_code');
+        debugPrint(
+            '🔎 AuthService.linkDeviceToFactory: حالة الربط بعد الحفظ | factory_id=$fId | is_device_linked=$linked | linked_worker_email=$wEmail | is_device_unlocked=$unlocked | has_valid_code=$validCode');
+      } catch (e) {
+        debugPrint('⚠️ AuthService.linkDeviceToFactory: فشل لوج الحالة: $e');
+      }
+
+      // تسجيل الجهاز في سجل العامل بالسحابة — ننتظره (best-effort داخلياً)
+      // لضمان اكتمال تحديث device_id/is_device_linked قبل Hot Restart محتمل
+      if (workerEmail != null && workerEmail.trim().isNotEmpty) {
+        debugPrint(
+            '🔗 AuthService.linkDeviceToFactory: استدعاء registerDevice | email=$workerEmail | factoryId=$cleanFactoryId | joinRequestCode=$joinRequestCode');
+        await KillSwitchService.instance.registerDevice(
+          email: workerEmail.trim(),
+          factoryId: cleanFactoryId,
+          joinRequestCode: joinRequestCode,
+        );
+      }
+
+      // تفعيل المزامنة و Real-time channels للمصنع الجديد
+      unawaited(SyncService.instance.initialize());
+
+      debugPrint(
+          '✅ AuthService.linkDeviceToFactory: تم ربط الجهاز محلياً بالمصنع $cleanFactoryId');
+      return null;
+    } catch (e) {
+      debugPrint('❌ AuthService.linkDeviceToFactory: $e');
+      return 'فشل ربط الجهاز بالمصنع: $e';
     }
   }
 

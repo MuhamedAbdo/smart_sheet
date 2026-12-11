@@ -16,6 +16,7 @@ import 'package:provider/provider.dart';
 import 'package:smart_sheet/services/auth_service.dart';
 import 'package:smart_sheet/widgets/app_drawer.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
@@ -238,7 +239,8 @@ class HomeScreen extends StatelessWidget {
           ),
         ),
       ),
-      if (context.read<AuthService>().isAdmin)
+      if (context.read<AuthService>().isAdmin ||
+          PermissionHelper.isSuperAdmin)
         _buildCard(
           context: context,
           title: 'الأجهزة المرتبطة',

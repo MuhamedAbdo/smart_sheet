@@ -65,7 +65,8 @@ class _SplashScreenState extends State<SplashScreen> {
       try {
         final prefs = await SharedPreferences.getInstance();
         if (prefs.getBool('is_device_unlocked') == true ||
-            prefs.getBool('has_valid_code') == true) {
+            prefs.getBool('has_valid_code') == true ||
+            prefs.getBool('is_device_linked') == true) {
           isUnlocked = true;
         }
       } catch (e) {
@@ -78,7 +79,10 @@ class _SplashScreenState extends State<SplashScreen> {
           const storage = SafeSecureStorage();
           final val = await storage.read(key: 'is_device_unlocked');
           final codeVal = await storage.read(key: 'has_valid_code');
-          if (val == 'true' || codeVal == 'true') {
+          final linkedVal = await storage.read(key: 'is_device_linked');
+          if (val == 'true' ||
+              codeVal == 'true' ||
+              linkedVal == 'true') {
             isUnlocked = true;
           }
         } catch (e) {
@@ -91,7 +95,8 @@ class _SplashScreenState extends State<SplashScreen> {
           Hive.isBoxOpen(SafeSecureStorage.pairingVaultBoxName)) {
         final vaultBox = Hive.box(SafeSecureStorage.pairingVaultBoxName);
         if (vaultBox.get('is_device_unlocked', defaultValue: false) == true ||
-            vaultBox.get('has_valid_code', defaultValue: false) == true) {
+            vaultBox.get('has_valid_code', defaultValue: false) == true ||
+            vaultBox.get('is_device_linked', defaultValue: false) == true) {
           isUnlocked = true;
         }
       }
@@ -102,7 +107,11 @@ class _SplashScreenState extends State<SplashScreen> {
             Hive.box('settings').get('is_device_unlocked', defaultValue: false);
         final legacyCode =
             Hive.box('settings').get('has_valid_code', defaultValue: false);
-        if (legacyVal == true || legacyCode == true) {
+        final legacyLinked =
+            Hive.box('settings').get('is_device_linked', defaultValue: false);
+        if (legacyVal == true ||
+            legacyCode == true ||
+            legacyLinked == true) {
           isUnlocked = true;
         }
       }
@@ -134,6 +143,21 @@ class _SplashScreenState extends State<SplashScreen> {
         } catch (syncErr) {
           debugPrint('⚠️ SplashScreen: sync error: $syncErr');
         }
+      }
+
+      // ✅ لوج تشخيصي: حالة الربط المقروءة من جميع الطبقات بعد (Hot) Restart
+      try {
+        const storage = SafeSecureStorage();
+        final fId = await storage.read(key: 'factory_id');
+        final linked = await storage.read(key: 'is_device_linked');
+        final wEmail = await storage.read(key: 'linked_worker_email');
+        final unlocked = await storage.read(key: 'is_device_unlocked');
+        final validCode = await storage.read(key: 'has_valid_code');
+        final workerId = await storage.read(key: 'linked_worker_id');
+        debugPrint(
+            '🔎 SplashScreen: حالة الربط المقروءة | isUnlocked=$isUnlocked | factory_id=$fId | is_device_linked=$linked | linked_worker_email=$wEmail | is_device_unlocked=$unlocked | has_valid_code=$validCode | linked_worker_id=$workerId');
+      } catch (e) {
+        debugPrint('⚠️ SplashScreen: فشل لوج حالة الربط: $e');
       }
 
       // إذا كان الجهاز مفكوك القفل، يفتح التطبيق مباشرة على الشاشة الرئيسية (Home) كمتصفح عام

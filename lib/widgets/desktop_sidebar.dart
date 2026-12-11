@@ -246,7 +246,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             },
           ),
         const Divider(),
-        if (!auth.isAuthenticated)
+        if (!auth.isAuthenticated && !PermissionHelper.isWorkerDevice)
           _buildNavItem(
             icon: Icons.person_add_alt_1_outlined,
             title: 'تسجيل الدخول / إنشاء حساب',

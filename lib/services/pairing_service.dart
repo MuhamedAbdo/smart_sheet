@@ -135,7 +135,12 @@ class PairingService {
       }
       
       final factoryId = (response['factory_id'] ?? '').toString();
-      
+
+      // أكواد طلبات الانضمام تخزّن factory_id كحمولة JSON — ليست كود ربط
+      if (factoryId.trim().startsWith('{')) {
+        return {'success': false, 'error': 'هذا كود طلب انضمام وليس كود ربط'};
+      }
+
       // تحديث حالة الكود أو حذفه
       try {
         await _supabase.from('pairing_codes').update({'is_used': true}).eq('code', cleanCode);

@@ -40,6 +40,8 @@ import 'package:smart_sheet/services/auth_service.dart';
 import 'package:smart_sheet/utils/device_manager.dart';
 import 'package:smart_sheet/services/kill_switch_service.dart';
 import 'package:smart_sheet/services/safe_secure_storage.dart';
+import 'package:smart_sheet/services/join_request_service.dart';
+import 'package:smart_sheet/screens/worker_join_waiting_screen.dart';
 import 'package:smart_sheet/services/push_notification_service.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -669,6 +671,8 @@ class _SmartSheetAppState extends State<SmartSheetApp>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _startKillSwitchListener();
       _syncDueImages();
+      // فحص طلب الانضمام المعلق بعد اكتمال انتقال Splash (يستغرق ~3.5s)
+      Future.delayed(const Duration(seconds: 4), _checkPendingJoinRequest);
     });
   }
 
@@ -703,6 +707,13 @@ class _SmartSheetAppState extends State<SmartSheetApp>
       const storage = SafeSecureStorage();
       final factoryId = await storage.read(key: 'factory_id');
       final userRole = await storage.read(key: 'user_role');
+      // ✅ لوج تشخيصي: حالة الربط المقروءة عند بدء التشغيل/Hot Restart/Resume
+      final isLinked = await storage.read(key: 'is_device_linked');
+      final linkedEmail = await storage.read(key: 'linked_worker_email');
+      final unlocked = await storage.read(key: 'is_device_unlocked');
+      final validCode = await storage.read(key: 'has_valid_code');
+      debugPrint(
+          '🔎 Main._startKillSwitchListener: factory_id=$factoryId | user_role=$userRole | is_device_linked=$isLinked | linked_worker_email=$linkedEmail | is_device_unlocked=$unlocked | has_valid_code=$validCode');
 
       if (factoryId == null) {
         debugPrint('⏭️ KillSwitch: غير ممكّن (غير مرتبط بمصنع)');
@@ -784,6 +795,113 @@ class _SmartSheetAppState extends State<SmartSheetApp>
     ));
   }
 
+  // ==============================================================================
+  // Pending Join Request Monitor
+  // ==============================================================================
+
+  /// يراقب طلب الانضمام المعلق المحفوظ محلياً (إن وُجد) عند بدء التطبيق
+  /// أو العودة للمقدمة — حتى لو كان العامل قد أغلق شاشة الانتظار أو هاتفه.
+  ///
+  /// - approved → إشعار واضح + استئناف شاشة الانتظار لإتمام الربط تلقائياً.
+  /// - rejected / expired / missing → مسح الطلب المحلي + إشعار بالنتيجة.
+  /// - pending / error → لا تدخل (الشاشة المفتوحة تستطلع بنفسها).
+  Future<void> _checkPendingJoinRequest() async {
+    try {
+      final pending = await JoinRequestService().loadPendingRequest();
+      final code = pending?['code']?.toString() ?? '';
+      if (code.isEmpty) return;
+
+      // الجهاز مرتبط بمصنع بالفعل → الطلب المعلق لم يعد مطلوباً
+      const storage = SafeSecureStorage();
+      final linked = await storage.read(key: 'is_device_linked');
+      final factoryId = await storage.read(key: 'factory_id');
+      if (linked == 'true' && (factoryId?.trim().isNotEmpty ?? false)) {
+        await JoinRequestService().clearPendingRequest();
+        return;
+      }
+
+      final status = await JoinRequestService().getRequestStatus(code);
+      final s = status['status']?.toString() ?? '';
+
+      final nav = appNavigatorKey.currentState;
+      if (nav == null) return;
+
+      // لا تتدخل إذا كانت شاشة انتظار الطلب مفتوحة بالفعل أو التطبيق على Splash
+      final route = currentRouteNotifier.value;
+      if (route == WorkerJoinWaitingScreen.routeName || route == '/') {
+        return;
+      }
+
+      void showSnack(String message, Color color, IconData icon) {
+        scaffoldMessengerKey.currentState?.showSnackBar(
+          SnackBar(
+            content: Row(
+              children: [
+                Icon(icon, color: Colors.white, size: 20),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    message,
+                    style: const TextStyle(
+                        color: Colors.white, fontWeight: FontWeight.bold),
+                    textDirection: TextDirection.rtl,
+                  ),
+                ),
+              ],
+            ),
+            backgroundColor: color,
+            duration: const Duration(seconds: 6),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+
+      switch (s) {
+        case 'approved':
+          showSnack(
+            'تمت الموافقة على طلب انضمامك! جاري إتمام ربط جهازك بالمصنع...',
+            const Color(0xFF2E7D32),
+            Icons.check_circle_outline,
+          );
+          nav.push(
+            MaterialPageRoute(
+              settings: const RouteSettings(
+                  name: WorkerJoinWaitingScreen.routeName),
+              builder: (_) => WorkerJoinWaitingScreen(requestCode: code),
+            ),
+          );
+          break;
+        case 'rejected':
+          await JoinRequestService().clearPendingRequest();
+          showSnack(
+            'تم رفض طلب الانضمام الخاص بك من قبل مدير المصنع.',
+            const Color(0xFFD32F2F),
+            Icons.cancel_outlined,
+          );
+          break;
+        case 'expired':
+          await JoinRequestService().clearPendingRequest();
+          showSnack(
+            'انتهت صلاحية طلب الانضمام. امسح كود المصنع مجدداً لإرسال طلب جديد.',
+            Colors.orange,
+            Icons.timer_off_outlined,
+          );
+          break;
+        case 'missing':
+        case 'invalid':
+          await JoinRequestService().clearPendingRequest();
+          debugPrint(
+              'ℹ️ SmartSheetApp: تم مسح طلب انضمام محلي غير موجود ($s)');
+          break;
+        default:
+          // pending / error → لا تدخل؛ الاستطلاع يستأنف عند فتح الشاشة أو العودة
+          break;
+      }
+    } catch (e) {
+      debugPrint('❌ SmartSheetApp._checkPendingJoinRequest: $e');
+    }
+  }
+
   /// إعادة تهيئة الـ Realtime channels عند العودة للمقدمة —
   /// على Android يقوم النظام بإيقاف WebSocket في الخلفية،
   /// مما يُفضي إلى فقدان أحداث live_sessions على الأجهزة غير المُنشئة للجلسة.
@@ -791,6 +909,9 @@ class _SmartSheetAppState extends State<SmartSheetApp>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _syncDueImages();
+      // مراقبة طلب الانضمام المعلق — إشعار فوري عند موافقة المدير
+      // (مستقلة عن الـ debounce الخاص بالمزامنة)
+      unawaited(_checkPendingJoinRequest());
       final now = DateTime.now();
 
       // تحديد مدة الـ Debounce بناءً على المنصة:

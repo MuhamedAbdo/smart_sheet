@@ -16,7 +16,6 @@ import 'package:smart_sheet/services/auth_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/widgets/theme_toggle_button.dart';
 import 'package:smart_sheet/widgets/factory_schedule_card.dart';
-import 'package:smart_sheet/utils/permission_helper.dart';
 
 class SettingsScreen extends StatefulWidget {
   static const String routeName = '/settings';
@@ -203,7 +202,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 );
               },
             ),
-            if (isSuperAdmin || PermissionHelper.isFactoryAdmin) ...[
+            if (isSuperAdmin) ...[
               const Divider(),
               ListTile(
                 leading: const Icon(Icons.vpn_key, color: Colors.orange),

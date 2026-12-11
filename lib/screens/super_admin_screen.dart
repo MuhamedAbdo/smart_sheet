@@ -104,6 +104,192 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
     }
   }
 
+  Future<void> _editFactoryManager(String factoryId, String factoryName, String currentEmail) async {
+    final newEmailController = TextEditingController(text: currentEmail);
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text("تعديل مدير المصنع"),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text("المصنع: $factoryName"),
+                Text("كود المصنع: $factoryId"),
+                const SizedBox(height: 12),
+                const Text("البريد الإلكتروني الحالي:"),
+                Text(currentEmail, style: const TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 12),
+                const Text("البريد الإلكتروني الجديد:"),
+                TextField(
+                  controller: newEmailController,
+                  decoration: const InputDecoration(
+                    labelText: 'البريد الإلكتروني الجديد',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  keyboardType: TextInputType.emailAddress,
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  "ملاحظة: سيتم تحديث البيانات لاستخدام الحساب الجديد. يمكنك إرسال كود الدخول للمدير الجديد لاحقاً.",
+                  style: TextStyle(fontSize: 11, color: Colors.orange),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text("إلغاء"),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text("تأكيد التعديل"),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final newEmail = newEmailController.text.trim();
+
+    if (newEmail.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("يرجى إدخال البريد الإلكتروني الجديد"),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isLoading = true);
+
+    try {
+      debugPrint('🔥 SuperAdmin: بدء تعديل مدير المصنع | factoryId=$factoryId | oldEmail=$currentEmail | newEmail=$newEmail');
+
+      // 1. تحديث جدول factories أولاً (هذا هو الأساس)
+      debugPrint('📝 SuperAdmin: تحديث factories.manager_email: $currentEmail → $newEmail');
+      final factoryUpdateResult = await Supabase.instance.client
+          .from('factories')
+          .update({'manager_email': newEmail})
+          .eq('factory_id', factoryId)
+          .select();
+      debugPrint('✅ SuperAdmin: تم تحديث factories.manager_email بنجاح | الصفوف المتأثرة: ${factoryUpdateResult.length}');
+
+      // 2. طرد المدير القديم - تحديث profile لإلغاء الصلاحيات والربط
+      debugPrint('📝 SuperAdmin: البحث عن profile المدير القديم | email=$currentEmail | factoryId=$factoryId');
+      final oldProfile = await Supabase.instance.client
+          .from('profiles')
+          .select('id, role, factory_id')
+          .eq('email', currentEmail)
+          .eq('factory_id', factoryId)
+          .maybeSingle();
+
+      if (oldProfile != null) {
+        debugPrint('📝 SuperAdmin: العثور على profile المدير القديم | id=${oldProfile['id']} | role=${oldProfile['role']}');
+        try {
+          // إزالة الدور وإلغاء الربط - سيتم اكتشاف هذا التغيير عبر Realtime وطرد الجهاز
+          final profileUpdateResult = await Supabase.instance.client
+              .from('profiles')
+              .update({
+                'role': 'employee',
+                'factory_id': null,
+                'status': 'inactive',
+              })
+              .eq('id', oldProfile['id'])
+              .select();
+          debugPrint('✅ SuperAdmin: تم طرد المدير القديم: $currentEmail | الصفوف المتأثرة: ${profileUpdateResult.length}');
+        } on PostgrestException catch (e) {
+          debugPrint('❌ SuperAdmin: خطأ PostgrestException عند تحديث profile المدير القديم: $e | code=${e.code} | message=${e.message}');
+          rethrow;
+        }
+      } else {
+        debugPrint('⚠️ SuperAdmin: لم يتم العثور على profile للمدير القديم | email=$currentEmail | factoryId=$factoryId');
+      }
+
+      // 3. إضافة الدور للحساب الجديد
+      debugPrint('📝 SuperAdmin: البحث عن profile المدير الجديد | email=$newEmail');
+      final newProfile = await Supabase.instance.client
+          .from('profiles')
+          .select('id, role, factory_id')
+          .eq('email', newEmail)
+          .maybeSingle();
+
+      if (newProfile != null) {
+        debugPrint('📝 SuperAdmin: العثور على profile المدير الجديد الموجود | id=${newProfile['id']} | role=${newProfile['role']} | factory_id=${newProfile['factory_id']}');
+        try {
+          final newProfileUpdateResult = await Supabase.instance.client
+              .from('profiles')
+              .update({'role': 'admin', 'factory_id': factoryId, 'status': 'active'})
+              .eq('id', newProfile['id'])
+              .select();
+          debugPrint('✅ SuperAdmin: تم تحديث profile المدير الجديد الموجود: $newEmail | الصفوف المتأثرة: ${newProfileUpdateResult.length}');
+        } on PostgrestException catch (e) {
+          debugPrint('❌ SuperAdmin: خطأ PostgrestException عند تحديث profile المدير الجديد: $e | code=${e.code} | message=${e.message}');
+          rethrow;
+        }
+      } else {
+        debugPrint('⚠️ SuperAdmin: لم يتم العثور على profile للمدير الجديد | email=$newEmail');
+        // محاولة استخدام RPC function لإنشاء profile للمدير الجديد
+        try {
+          debugPrint('📝 SuperAdmin: محاولة استخدام RPC create_or_update_manager_profile');
+          final rpcResult = await Supabase.instance.client.rpc(
+            'create_or_update_manager_profile',
+            params: {
+              'p_email': newEmail,
+              'p_factory_id': factoryId,
+            },
+          );
+          debugPrint('✅ SuperAdmin: RPC create_or_update_manager_profile نتج عنه: $rpcResult');
+        } catch (rpcErr) {
+          debugPrint('⚠️ SuperAdmin: RPC create_or_update_manager_profile غير متاح أو فشل: $rpcErr');
+          debugPrint('ℹ️ SuperAdmin: سيتم إنشاء profile للمدير الجديد تلقائياً عند أول تسجيل دخول عبر AuthService');
+        }
+      }
+
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text("تم تعديل مدير المصنع بنجاح. سيتم طرد المدير القديم تلقائياً."),
+          backgroundColor: Colors.green,
+        ),
+      );
+
+      setState(() {}); // تحديث الشاشة
+    } on PostgrestException catch (e) {
+      debugPrint('❌ SuperAdmin: خطأ PostgrestException في تعديل مدير المصنع: $e | code=${e.code} | message=${e.message} | details=${e.details}');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("خطأ في قاعدة البيانات: ${e.message}"),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } catch (e) {
+      debugPrint('❌ SuperAdmin: خطأ عام في تعديل مدير المصنع: $e');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text("حدث خطأ: $e"),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
+    }
+  }
+
   Future<void> _hardDeleteFactory(String factoryId) async {
     final confirm = await showDialog<bool>(
       context: context,
@@ -300,6 +486,7 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
             final factory = factories[index];
             final factoryId = factory['factory_id']?.toString() ?? '';
             final factoryName = factory['name']?.toString() ?? 'بدون اسم';
+            final managerEmail = factory['manager_email']?.toString() ?? '';
 
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
@@ -309,12 +496,42 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                   child: Icon(Icons.factory, color: Colors.white),
                 ),
                 title: Text(factoryName),
-                subtitle: Text('كود المصنع: $factoryId'),
-                trailing: IconButton(
-                  tooltip: 'إيقاف/حذف مؤقت',
-                  icon: const Icon(Icons.pause_circle_filled,
-                      color: Colors.orange),
-                  onPressed: () => _updateFactoryStatus(factoryId, 'suspended'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('كود المصنع: $factoryId'),
+                    const SizedBox(height: 2),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        managerEmail.trim().isEmpty
+                            ? 'غير مسجل'
+                            : managerEmail,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: managerEmail.trim().isEmpty
+                              ? Colors.grey
+                              : Colors.blue[800],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'تعديل المدير',
+                      icon: const Icon(Icons.edit, color: Colors.blue),
+                      onPressed: () => _editFactoryManager(factoryId, factoryName, managerEmail),
+                    ),
+                    IconButton(
+                      tooltip: 'إيقاف/حذف مؤقت',
+                      icon: const Icon(Icons.pause_circle_filled,
+                          color: Colors.orange),
+                      onPressed: () => _updateFactoryStatus(factoryId, 'suspended'),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -372,6 +589,7 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
             final factory = factories[index];
             final factoryId = factory['factory_id']?.toString() ?? '';
             final factoryName = factory['name']?.toString() ?? 'بدون اسم';
+            final managerEmail = factory['manager_email']?.toString() ?? '';
 
             return Card(
               margin: const EdgeInsets.only(bottom: 8),
@@ -381,7 +599,27 @@ class _SuperAdminScreenState extends State<SuperAdminScreen> {
                   child: Icon(Icons.delete_outline, color: Colors.white),
                 ),
                 title: Text(factoryName),
-                subtitle: Text('كود المصنع: $factoryId'),
+                subtitle: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('كود المصنع: $factoryId'),
+                    const SizedBox(height: 2),
+                    Directionality(
+                      textDirection: TextDirection.ltr,
+                      child: Text(
+                        managerEmail.trim().isEmpty
+                            ? 'غير مسجل'
+                            : managerEmail,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: managerEmail.trim().isEmpty
+                              ? Colors.grey
+                              : Colors.blue[800],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
