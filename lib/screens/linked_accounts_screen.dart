@@ -7,6 +7,7 @@ import 'package:smart_sheet/services/join_request_service.dart';
 import 'package:smart_sheet/services/kill_switch_service.dart';
 import 'package:smart_sheet/widgets/worker_form.dart';
 import 'package:smart_sheet/models/worker_model.dart';
+import 'package:smart_sheet/models/worker_action_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
@@ -817,6 +818,13 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
                 child: const Text('رفض الطلب',
                     style: TextStyle(color: Colors.red)),
               ),
+              TextButton(
+                onPressed: () async {
+                  Navigator.pop(ctx, 'link_existing');
+                },
+                child: const Text('ربط بعامل موجود',
+                    style: TextStyle(color: Colors.blue)),
+              ),
               ElevatedButton(
                 onPressed: () {
                   if (nameController.text.trim().isEmpty) {
@@ -845,6 +853,14 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
       return;
     }
 
+    if (decision == 'link_existing') {
+      await _linkToExistingWorker(
+        request: request,
+        factoryId: factoryId,
+      );
+      return;
+    }
+
     await _approveJoinRequest(
       code: code,
       requestEmail: requestEmail,
@@ -869,6 +885,618 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
       canDeleteArchive: canDeleteArchive,
       canIssueJobOrders: canIssueJobOrders,
     );
+  }
+
+  /// جلب عمال المصنع الحاليين (للاختيار عند الربط).
+  Future<List<Map<String, dynamic>>> _fetchFactoryWorkers(
+      String factoryId) async {
+    try {
+      final workers = await _supabase
+          .from('workers')
+          .select(
+              'id, sync_id, name, email, phone, job, department, factory_id, '
+              'can_add, can_edit, can_delete, '
+              'can_manage_clients_add, can_manage_clients_edit, can_manage_clients_delete, '
+              'can_add_worker, can_edit_worker, can_delete_worker, can_add_worker_action, '
+              'can_read_archive, can_add_archive, can_restore_archive, can_delete_archive, '
+              'can_issue_job_orders, status')
+          .eq('factory_id', factoryId);
+      return List<Map<String, dynamic>>.from(workers);
+    } catch (e) {
+      debugPrint('❌ _fetchFactoryWorkers: $e');
+      return [];
+    }
+  }
+
+  /// عرض واجهة اختيار عامل موجود من عمال المصنع.
+  Future<Map<String, dynamic>?> _showWorkerSelectionDialog(
+      String factoryId) async {
+    final workers = await _fetchFactoryWorkers(factoryId);
+    if (!mounted) return null;
+
+    if (workers.isEmpty) {
+      UIUtils.showInfoSnackBar(
+          message: 'لا يوجد عمال مسجلين في هذا المصنع',
+          backgroundColor: Colors.orange);
+      return null;
+    }
+
+    final searchController = TextEditingController();
+    List<Map<String, dynamic>> filteredWorkers = List.from(workers);
+
+    return await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title:
+              const Text('اختر عامل موجود', textDirection: TextDirection.rtl),
+          content: SizedBox(
+            width: 400,
+            height: 400,
+            child: Column(
+              children: [
+                TextField(
+                  controller: searchController,
+                  decoration: const InputDecoration(
+                    labelText: 'بحث بالاسم',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (value) {
+                    setDlg(() {
+                      if (value.trim().isEmpty) {
+                        filteredWorkers = List.from(workers);
+                      } else {
+                        filteredWorkers = workers
+                            .where((w) => (w['name']?.toString() ?? '')
+                                .toLowerCase()
+                                .contains(value.toLowerCase()))
+                            .toList();
+                      }
+                    });
+                  },
+                ),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: filteredWorkers.isEmpty
+                      ? const Center(child: Text('لا توجد نتائج'))
+                      : ListView.builder(
+                          itemCount: filteredWorkers.length,
+                          itemBuilder: (context, index) {
+                            final w = filteredWorkers[index];
+                            final name = w['name']?.toString() ?? '';
+                            final phone = w['phone']?.toString() ?? '';
+                            final job = w['job']?.toString() ?? '';
+                            final deptCode = w['department']?.toString() ?? '';
+                            final deptLabel =
+                                _departmentOptions[deptCode] ?? deptCode;
+
+                            return ListTile(
+                              title: Text(name),
+                              subtitle: Text(
+                                  '$job — $deptLabel${phone.isNotEmpty ? ' — $phone' : ''}'),
+                              onTap: () => Navigator.pop(ctx, w),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('إلغاء'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// عرض واجهة مراجعة بيانات العامل قبل الربط.
+  Future<Map<String, dynamic>?> _showWorkerReviewDialog({
+    required Map<String, dynamic> request,
+    required Map<String, dynamic> selectedWorker,
+    required String factoryId,
+  }) async {
+    final requestName = request['name']?.toString() ?? '';
+    final requestPhone = request['phone']?.toString() ?? '';
+    final workerName = selectedWorker['name']?.toString() ?? '';
+    final workerPhone = selectedWorker['phone']?.toString() ?? '';
+    final workerJob = selectedWorker['job']?.toString() ?? '';
+    final workerDeptCode = selectedWorker['department']?.toString() ?? '';
+    final workerDeptLabel =
+        _departmentOptions[workerDeptCode] ?? workerDeptCode;
+
+    // تحميل الصلاحيات الحالية للعامل
+    bool canAdd = selectedWorker['can_add'] == true;
+    bool canEdit = selectedWorker['can_edit'] == true;
+    bool canDelete = selectedWorker['can_delete'] == true;
+    bool canClientsAdd = selectedWorker['can_manage_clients_add'] == true;
+    bool canClientsEdit = selectedWorker['can_manage_clients_edit'] == true;
+    bool canClientsDelete = selectedWorker['can_manage_clients_delete'] == true;
+    bool canAddWorker = selectedWorker['can_add_worker'] == true;
+    bool canEditWorker = selectedWorker['can_edit_worker'] == true;
+    bool canDeleteWorker = selectedWorker['can_delete_worker'] == true;
+    bool canAddWorkerAction = selectedWorker['can_add_worker_action'] == true;
+    bool canReadArchive = selectedWorker['can_read_archive'] == true;
+    bool canAddArchive = selectedWorker['can_add_archive'] == true;
+    bool canRestoreArchive = selectedWorker['can_restore_archive'] == true;
+    bool canDeleteArchive = selectedWorker['can_delete_archive'] == true;
+    bool canIssueJobOrders = selectedWorker['can_issue_job_orders'] == true;
+
+    final departments = await _loadDepartmentOptions();
+    if (!mounted) return null;
+
+    String selectedDept = workerDeptCode;
+    List<String> jobs = await _loadJobsForDepartment(selectedDept);
+    if (!mounted) return null;
+    String selectedJob = workerJob.isNotEmpty
+        ? workerJob
+        : (jobs.isNotEmpty ? jobs.first : 'عامل');
+
+    return await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) {
+          Widget permTile(String label, bool value, ValueChanged<bool> onCh) =>
+              CheckboxListTile(
+                title: Text(label, style: const TextStyle(fontSize: 13)),
+                value: value,
+                dense: true,
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+                onChanged: (v) => setDlg(() => onCh(v ?? false)),
+              );
+
+          return AlertDialog(
+            title: const Text('مراجعة وربط العامل الموجود',
+                textDirection: TextDirection.rtl),
+            content: SizedBox(
+              width: 500,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // مقارنة البيانات
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Colors.amber.withValues(alpha: 0.08),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('مقارنة البيانات:',
+                              style: TextStyle(fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 8),
+                          _buildComparisonRow('الاسم', workerName, requestName),
+                          _buildComparisonRow(
+                              'الهاتف', workerPhone, requestPhone),
+                          Text('القسم الحالي: $workerDeptLabel',
+                              style: const TextStyle(fontSize: 12)),
+                          Text('الوظيفة الحالية: $workerJob',
+                              style: const TextStyle(fontSize: 12)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    // تعديل القسم والوظيفة (اختياري)
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedDept,
+                      decoration: const InputDecoration(
+                        labelText: 'القسم (يمكن تعديله)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: departments
+                          .map((d) => DropdownMenuItem(
+                                value: d['code'],
+                                child: Text(d['label']!,
+                                    style: const TextStyle(fontSize: 13),
+                                    overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) async {
+                        if (v == null) return;
+                        setDlg(() => selectedDept = v);
+                        final newJobs = await _loadJobsForDepartment(v);
+                        setDlg(() {
+                          jobs = newJobs;
+                          selectedJob =
+                              newJobs.isNotEmpty ? newJobs.first : 'عامل';
+                        });
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedJob,
+                      decoration: const InputDecoration(
+                        labelText: 'الوظيفة (يمكن تعديلها)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: jobs
+                          .map((j) => DropdownMenuItem(
+                                value: j,
+                                child: Text(j,
+                                    style: const TextStyle(fontSize: 13)),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setDlg(() => selectedJob = v);
+                      },
+                    ),
+                    const SizedBox(height: 12),
+                    const Divider(),
+                    const Text('الصلاحيات الحالية (يمكن تعديلها)',
+                        style: TextStyle(
+                            fontWeight: FontWeight.bold, fontSize: 14)),
+                    const SizedBox(height: 4),
+                    ExpansionTile(
+                      title: const Text('🏭 صلاحيات الإنتاج',
+                          style: TextStyle(fontSize: 13)),
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        permTile('إضافة تقارير', canAdd, (v) => canAdd = v),
+                        permTile('تعديل تقارير', canEdit, (v) => canEdit = v),
+                        permTile('حذف تقارير', canDelete, (v) => canDelete = v),
+                      ],
+                    ),
+                    ExpansionTile(
+                      title: const Text('📦 صلاحيات العملاء والأصناف',
+                          style: TextStyle(fontSize: 13)),
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        permTile('إضافة عملاء وأصناف', canClientsAdd,
+                            (v) => canClientsAdd = v),
+                        permTile('تعديل عملاء وأصناف', canClientsEdit,
+                            (v) => canClientsEdit = v),
+                        permTile('حذف عملاء وأصناف', canClientsDelete,
+                            (v) => canClientsDelete = v),
+                      ],
+                    ),
+                    ExpansionTile(
+                      title: const Text('📄 صلاحيات أوامر التشغيل',
+                          style: TextStyle(fontSize: 13)),
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        permTile('إصدار أوامر التشغيل', canIssueJobOrders,
+                            (v) => canIssueJobOrders = v),
+                      ],
+                    ),
+                    ExpansionTile(
+                      title: const Text('👥 صلاحيات شؤون العاملين',
+                          style: TextStyle(fontSize: 13)),
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        permTile('إضافة عامل', canAddWorker,
+                            (v) => canAddWorker = v),
+                        permTile('تعديل عامل', canEditWorker,
+                            (v) => canEditWorker = v),
+                        permTile('حذف عامل', canDeleteWorker,
+                            (v) => canDeleteWorker = v),
+                        permTile('إضافة حركة عامل', canAddWorkerAction,
+                            (v) => canAddWorkerAction = v),
+                      ],
+                    ),
+                    ExpansionTile(
+                      title: const Text('🗄️ صلاحيات الأرشيف',
+                          style: TextStyle(fontSize: 13)),
+                      dense: true,
+                      tilePadding: EdgeInsets.zero,
+                      children: [
+                        permTile('قراءة الأرشيف (جميع الأقسام)', canReadArchive,
+                            (v) => canReadArchive = v),
+                        permTile('إضافة للأرشيف (نفس القسم فقط)', canAddArchive,
+                            (v) => canAddArchive = v),
+                        permTile('استعادة الأرشيف (نفس القسم فقط)',
+                            canRestoreArchive, (v) => canRestoreArchive = v),
+                        permTile('حذف من الأرشيف (نفس القسم فقط)',
+                            canDeleteArchive, (v) => canDeleteArchive = v),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('إلغاء'),
+              ),
+              ElevatedButton(
+                onPressed: () => Navigator.pop(ctx, {
+                  'worker': selectedWorker,
+                  'department': selectedDept,
+                  'job': selectedJob,
+                  'canAdd': canAdd,
+                  'canEdit': canEdit,
+                  'canDelete': canDelete,
+                  'canClientsAdd': canClientsAdd,
+                  'canClientsEdit': canClientsEdit,
+                  'canClientsDelete': canClientsDelete,
+                  'canAddWorker': canAddWorker,
+                  'canEditWorker': canEditWorker,
+                  'canDeleteWorker': canDeleteWorker,
+                  'canAddWorkerAction': canAddWorkerAction,
+                  'canReadArchive': canReadArchive,
+                  'canAddArchive': canAddArchive,
+                  'canRestoreArchive': canRestoreArchive,
+                  'canDeleteArchive': canDeleteArchive,
+                  'canIssueJobOrders': canIssueJobOrders,
+                }),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.green,
+                    foregroundColor: Colors.white),
+                child: const Text('تأكيد الربط'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  /// بناء صف مقارنة بين قيمتين.
+  Widget _buildComparisonRow(String label, String oldValue, String newValue) {
+    final isDifferent = oldValue != newValue;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          SizedBox(
+              width: 80,
+              child: Text('$label:',
+                  style: const TextStyle(
+                      fontWeight: FontWeight.bold, fontSize: 12))),
+          Expanded(
+            child: Text(oldValue.isNotEmpty ? oldValue : 'غير محدد',
+                style: TextStyle(
+                    fontSize: 12,
+                    color: isDifferent ? Colors.grey : Colors.black)),
+          ),
+          if (newValue.isNotEmpty)
+            Text(' → $newValue',
+                style: const TextStyle(fontSize: 12, color: Colors.green)),
+        ],
+      ),
+    );
+  }
+
+  /// المسار الرئيسي لربط طلب الانضمام بعامل موجود.
+  Future<void> _linkToExistingWorker({
+    required Map<String, dynamic> request,
+    required String factoryId,
+  }) async {
+    final code = request['code']?.toString() ?? '';
+    final requestEmail = request['email']?.toString() ?? '';
+    final requestName = request['name']?.toString() ?? '';
+    final requestPhone = request['phone']?.toString() ?? '';
+
+    // 1) اختيار العامل
+    final selectedWorker = await _showWorkerSelectionDialog(factoryId);
+    if (selectedWorker == null || !mounted) return;
+
+    // 2) مراجعة البيانات والصلاحيات
+    final reviewData = await _showWorkerReviewDialog(
+      request: request,
+      selectedWorker: selectedWorker,
+      factoryId: factoryId,
+    );
+    if (reviewData == null || !mounted) return;
+
+    // 3) تنفيذ الربط
+    await _executeLinkExistingWorker(
+      code: code,
+      requestEmail: requestEmail,
+      requestName: requestName,
+      requestPhone: requestPhone,
+      factoryId: factoryId,
+      worker: selectedWorker,
+      newDepartment: reviewData['department'] as String,
+      newJob: reviewData['job'] as String,
+      canAdd: reviewData['canAdd'] as bool,
+      canEdit: reviewData['canEdit'] as bool,
+      canDelete: reviewData['canDelete'] as bool,
+      canClientsAdd: reviewData['canClientsAdd'] as bool,
+      canClientsEdit: reviewData['canClientsEdit'] as bool,
+      canClientsDelete: reviewData['canClientsDelete'] as bool,
+      canAddWorker: reviewData['canAddWorker'] as bool,
+      canEditWorker: reviewData['canEditWorker'] as bool,
+      canDeleteWorker: reviewData['canDeleteWorker'] as bool,
+      canAddWorkerAction: reviewData['canAddWorkerAction'] as bool,
+      canReadArchive: reviewData['canReadArchive'] as bool,
+      canAddArchive: reviewData['canAddArchive'] as bool,
+      canRestoreArchive: reviewData['canRestoreArchive'] as bool,
+      canDeleteArchive: reviewData['canDeleteArchive'] as bool,
+      canIssueJobOrders: reviewData['canIssueJobOrders'] as bool,
+    );
+  }
+
+  /// تنفيذ عملية ربط العامل الموجود (تحديث سجله دون إنشاء جديد).
+  Future<void> _executeLinkExistingWorker({
+    required String code,
+    required String requestEmail,
+    required String requestName,
+    required String requestPhone,
+    required String factoryId,
+    required Map<String, dynamic> worker,
+    required String newDepartment,
+    required String newJob,
+    required bool canAdd,
+    required bool canEdit,
+    required bool canDelete,
+    required bool canClientsAdd,
+    required bool canClientsEdit,
+    required bool canClientsDelete,
+    required bool canAddWorker,
+    required bool canEditWorker,
+    required bool canDeleteWorker,
+    required bool canAddWorkerAction,
+    required bool canReadArchive,
+    required bool canAddArchive,
+    required bool canRestoreArchive,
+    required bool canDeleteArchive,
+    required bool canIssueJobOrders,
+  }) async {
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            CircularProgressIndicator(),
+            SizedBox(width: 20),
+            Text('جاري ربط العامل الموجود...',
+                textDirection: TextDirection.rtl),
+          ],
+        ),
+      ),
+    );
+
+    try {
+      // التحقق من أن العامل والطلب والمصنع متطابقون
+      final workerFactoryId = worker['factory_id']?.toString();
+      if (workerFactoryId != factoryId) {
+        throw Exception('العامل المختار لا ينتمي لهذا المصنع');
+      }
+
+      final workerId = (worker['id'] ?? worker['sync_id'])?.toString();
+      if (workerId == null || workerId.isEmpty) {
+        throw Exception('معرّف العامل غير صالح');
+      }
+
+      // تجهيز تحديث البيانات
+      final updateData = <String, dynamic>{
+        'name':
+            requestName.trim().isNotEmpty ? requestName.trim() : worker['name'],
+        'department': newDepartment,
+        'job': newJob,
+        'can_add': canAdd,
+        'can_edit': canEdit,
+        'can_delete': canDelete,
+        'can_manage_clients_add': canClientsAdd,
+        'can_manage_clients_edit': canClientsEdit,
+        'can_manage_clients_delete': canClientsDelete,
+        'can_add_worker': canAddWorker,
+        'can_edit_worker': canEditWorker,
+        'can_delete_worker': canDeleteWorker,
+        'can_add_worker_action': canAddWorkerAction,
+        'can_read_archive': canReadArchive,
+        'can_add_archive': canAddArchive,
+        'can_restore_archive': canRestoreArchive,
+        'can_delete_archive': canDeleteArchive,
+        'can_issue_job_orders': canIssueJobOrders,
+      };
+
+      // تحديث الهاتف فقط إذا أدخل العامل رقمًا في الطلب
+      if (requestPhone.trim().isNotEmpty) {
+        updateData['phone'] = requestPhone.trim();
+      }
+
+      // تحديث سجل العامل الموجود (لا إنشاء جديد)
+      await _supabase.from('workers').update(updateData).eq('id', workerId);
+
+      // تحديث worker_name في جميع سجلات worker_actions التابعة لهذا العامل
+      final oldWorkerName = worker['name']?.toString() ?? '';
+      final newWorkerName = updateData['name'] as String;
+      if (oldWorkerName != newWorkerName) {
+        try {
+          await _supabase
+              .from('worker_actions')
+              .update({'worker_name': newWorkerName}).eq('worker_id', workerId);
+          debugPrint(
+              '✅ LinkedAccounts: تم تحديث worker_name في worker_actions من "$oldWorkerName" إلى "$newWorkerName"');
+        } catch (e) {
+          debugPrint(
+              '⚠️ LinkedAccounts: فشل تحديث worker_name في worker_actions: $e');
+        }
+      }
+
+      // تحديث الصندوق المحلي
+      try {
+        if (Hive.isBoxOpen('workers')) {
+          final box = Hive.box<Worker>('workers');
+          final existingWorker = box.get(workerId);
+          if (existingWorker != null) {
+            existingWorker.name = updateData['name'] as String;
+            existingWorker.department = newDepartment;
+            existingWorker.job = newJob;
+            existingWorker.canAdd = canAdd;
+            existingWorker.canEdit = canEdit;
+            existingWorker.canDelete = canDelete;
+            existingWorker.canManageClientsAdd = canClientsAdd;
+            existingWorker.canManageClientsEdit = canClientsEdit;
+            existingWorker.canManageClientsDelete = canClientsDelete;
+            existingWorker.canAddWorker = canAddWorker;
+            existingWorker.canEditWorker = canEditWorker;
+            existingWorker.canDeleteWorker = canDeleteWorker;
+            existingWorker.canAddWorkerAction = canAddWorkerAction;
+            existingWorker.canReadArchive = canReadArchive;
+            existingWorker.canAddArchive = canAddArchive;
+            existingWorker.canRestoreArchive = canRestoreArchive;
+            existingWorker.canDeleteArchive = canDeleteArchive;
+            existingWorker.canIssueJobOrders = canIssueJobOrders;
+            if (requestPhone.trim().isNotEmpty) {
+              existingWorker.phone = requestPhone.trim();
+            }
+            await box.put(workerId, existingWorker);
+          }
+        }
+
+        // تحديث worker_name في worker_actions المحلي
+        if (oldWorkerName != newWorkerName &&
+            Hive.isBoxOpen('worker_actions')) {
+          final actionsBox = Hive.box<WorkerAction>('worker_actions');
+          for (var i = 0; i < actionsBox.length; i++) {
+            final action = actionsBox.getAt(i);
+            if (action != null &&
+                action.workerName == oldWorkerName &&
+                action.workerId == workerId) {
+              action.workerName = newWorkerName;
+              await action.save();
+            }
+          }
+          debugPrint(
+              '✅ LinkedAccounts: تم تحديث worker_name في worker_actions المحلي');
+        }
+      } catch (e) {
+        debugPrint('⚠️ LinkedAccounts: فشل تحديث Hive المحلي: $e');
+      }
+
+      // تعليم طلب الانضمام كـ approved
+      final marked =
+          await JoinRequestService().updateRequestStatus(code, 'approved');
+      if (!marked) {
+        throw Exception('تم تحديث العامل لكن تعذر تحديث حالة الطلب');
+      }
+
+      if (mounted) Navigator.pop(context); // إغلاق نافذة التحميل
+      if (mounted) {
+        UIUtils.showInfoSnackBar(
+          message:
+              'تم ربط الطلب بالعامل "${worker['name']}" بنجاح. سيظهر حسابه مرتبطاً فوراً.',
+          backgroundColor: Colors.green,
+        );
+      }
+      _fetchLinkedAccounts();
+    } catch (e) {
+      if (mounted) Navigator.pop(context); // إغلاق نافذة التحميل
+      debugPrint('❌ LinkedAccounts._executeLinkExistingWorker: $e');
+      if (mounted) {
+        UIUtils.showInfoSnackBar(
+          message: 'فشل ربط العامل الموجود: $e',
+          backgroundColor: Colors.red,
+        );
+      }
+    }
   }
 
   /// رفض طلب الانضمام — تحديث حالته في pairing_codes.
@@ -1037,7 +1665,8 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
     try {
       final worker = await _supabase
           .from('workers')
-          .select('id, sync_id, name, email, device_id, is_device_linked, factory_id')
+          .select(
+              'id, sync_id, name, email, device_id, is_device_linked, factory_id')
           .or('id.eq.$workerId,sync_id.eq.$workerId')
           .maybeSingle()
           .then((value) => value); // يُفرض Supabase تخطي الكاش (fresh read)
@@ -1075,8 +1704,7 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
   Future<void> _unlinkWorkerDevice(Map<String, dynamic> worker) async {
     final name = worker['name']?.toString() ?? '';
     final email = worker['email']?.toString() ?? '';
-    final workerId =
-        (worker['id'] ?? worker['sync_id'])?.toString() ?? '';
+    final workerId = (worker['id'] ?? worker['sync_id'])?.toString() ?? '';
 
     final confirm = await showDialog<bool>(
       context: context,
@@ -1183,9 +1811,7 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
                 children: [
                   if (job.isNotEmpty || deptLabel.isNotEmpty)
                     Text(
-                      [job, deptLabel]
-                          .where((s) => s.isNotEmpty)
-                          .join(' — '),
+                      [job, deptLabel].where((s) => s.isNotEmpty).join(' — '),
                       style: const TextStyle(fontSize: 12),
                     ),
                   Text('الحساب: $displayEmail',
