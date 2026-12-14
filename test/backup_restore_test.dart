@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:smart_sheet/screens/backup_restore_screen.dart';
 import 'package:smart_sheet/services/backup_service.dart';
 
 void main() {
@@ -280,5 +281,87 @@ void main() {
     expect(prefs.getStringList('custom_jobs_hr'), ['restored-job']);
     expect(prefs.getBool('is_device_unlocked'), isTrue);
     expect(prefs.getString('factory_id'), 'factory-A');
+  });
+
+  group('cloudRestoreEnabled — زر الاستعادة بلا ZIP', () {
+    test('بلا ZIP: جلسة + عضوية معتمدة ⇒ مفعّل (تنزيل سحابي)', () {
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: false,
+          hasSession: true,
+          hasFactoryMembership: true,
+          isLinkedToFactory: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('بلا ZIP: جلسة بلا عضوية وغير مرتبط ⇒ معطّل', () {
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: false,
+          hasSession: true,
+          hasFactoryMembership: false,
+          isLinkedToFactory: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('بلا ZIP: بلا جلسة وبلا ربط محلي ⇒ معطّل (لا مصنع محلي فقط)', () {
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: false,
+          hasSession: false,
+          hasFactoryMembership: false,
+          isLinkedToFactory: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('بلا ZIP: جهاز قديم مرتبط محليًا بلا جلسة ⇒ مفعّل للإصلاح الخادمي',
+        () {
+      // الضغط يحاول إنشاء الهوية خادميًا أولًا؛ لا تنزيل قبل التحقق.
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: false,
+          hasSession: false,
+          hasFactoryMembership: false,
+          isLinkedToFactory: true,
+        ),
+        isTrue,
+      );
+    });
+
+    test('مع ZIP: المسار القديم — جلسة أو ربط محلي يكفيان', () {
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: true,
+          hasSession: true,
+          hasFactoryMembership: false,
+          isLinkedToFactory: false,
+        ),
+        isTrue,
+      );
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: true,
+          hasSession: false,
+          hasFactoryMembership: false,
+          isLinkedToFactory: true,
+        ),
+        isTrue,
+      );
+      expect(
+        cloudRestoreEnabled(
+          hasBackup: true,
+          hasSession: false,
+          hasFactoryMembership: false,
+          isLinkedToFactory: false,
+        ),
+        isFalse,
+      );
+    });
   });
 }

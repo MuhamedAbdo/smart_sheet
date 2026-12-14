@@ -6,7 +6,7 @@ class WorkerUtils {
   /// 1- القسم الحالي (يظهر أولاً)
   /// 2- الدور (مشرف، رئيس قسم، فني، مساعد، عامل)
   /// 3- باقي الأقسام مرتبة أيضاً بحسب الدور
-  /// 
+  ///
   /// [includeTerminated] - إذا كان true، يُضمن العمال المنتهية خدمتهم (افتراضياً false)
   static List<Worker> getSortedWorkers(String currentDepartment,
       {bool includeTerminated = false}) {
@@ -31,12 +31,30 @@ class WorkerUtils {
 
     int getRolePriority(String jobTitle) {
       final title = jobTitle.trim().toLowerCase();
+
+      // 1) مشرف القسم (بما يشمل "مشرف قسم" / "مشرف")
       if (title.contains('مشرف')) return rolePriority['مشرف']!;
-      if (title.contains('رئيس')) return rolePriority['رئيس قسم']!;
+
+      // 2) رئيس القسم (بما يشمل "رئيس قسم" / "رئيس القسم")
+      if (title.contains('رئيس قسم') || title.contains('رئيس القسم')) {
+        return rolePriority['رئيس قسم']!;
+      }
+
+      // 3) الفنيين (بما يشمل "فني" / "فني رئيسي")
       if (title.contains('فني')) return rolePriority['فني']!;
-      if (title.contains('مساعد')) return rolePriority['مساعد']!;
-      if (title.contains('عامل')) return rolePriority['عامل']!;
-      return 99; // أدوار أخرى
+
+      // 4) المساعدين (بما يشمل "مساعد" / "مساعدة")
+      if (title.contains('مساعد') || title.contains('مساعدة')) {
+        return rolePriority['مساعد']!;
+      }
+
+      // 5) العمال (بما يشمل "عامل" / "عاملة")
+      if (title.contains('عامل') || title.contains('عاملة')) {
+        return rolePriority['عامل']!;
+      }
+
+      // أدوار أخرى (تظهر في النهاية)
+      return 99;
     }
 
     // توحيد اسم القسم لمطابقة ما هو مسجل في بيانات العمال
@@ -45,7 +63,7 @@ class WorkerUtils {
     if (normalizedDept == 'staple') normalizedDept = 'staples';
 
     workers.sort((a, b) {
-      // 1. أولوية القسم الحالي
+      // 1. أولوية القسم الحالي (القسم الحالي يظهر أولاً)
       final aIsCurrentDept = (a.department == normalizedDept);
       final bIsCurrentDept = (b.department == normalizedDept);
 
@@ -60,7 +78,7 @@ class WorkerUtils {
         return aRolePrio.compareTo(bRolePrio);
       }
 
-      // 3. إذا تساووا في الدور، الترتيب أبجدياً (اختياري)
+      // 3. إذا تساووا في الدور، الترتيب أبجدياً
       return a.name.compareTo(b.name);
     });
 

@@ -347,11 +347,44 @@ class AuthService extends ChangeNotifier {
 
   Future<void> _fetchAndStoreUserData(String userId,
       {bool checkDeviceLink = true}) async {
+    // ─── جهاز عامل مجهول (Anonymous Auth) ──────────────────────────
+    // قبل إنشاء العضوية (profiles) لا يوجد profile بعد — لا نطرد
+    // ولا نمسح factory_id، وإلا أُجهضت جلسة الجهاز قبل الربط الخادمي.
+    // بعد الربط نقرأ المصنع من profiles (الخادم) ونثبّت role=employee.
+    final authUser = _supabaseClient.auth.currentUser;
+    if (authUser != null && authUser.appMetadata['provider'] == 'anonymous') {
+      try {
+        const storage = SafeSecureStorage();
+        final profile = await _supabaseClient
+            .from('profiles')
+            .select('factory_id, role')
+            .eq('id', userId)
+            .maybeSingle();
+        final fid = profile?['factory_id']?.toString();
+        if (fid != null && fid.isNotEmpty) {
+          _factoryId = fid;
+          await storage.write(key: 'factory_id', value: fid);
+          await storage.write(key: 'user_role', value: 'employee');
+          if (Hive.isBoxOpen('settings')) {
+            Hive.box('settings').put('factory_id', fid);
+            Hive.box('settings').put('user_role', 'employee');
+            Hive.box('settings').put('is_user_logged_in', true);
+          }
+        }
+        _state = _state.copyWith(role: 'employee');
+      } catch (e) {
+        debugPrint('⚠️ AuthService (anonymous): فشل قراءة profile: $e');
+      }
+      notifyListeners();
+      return;
+    }
+
     try {
       const storage = SafeSecureStorage();
       final currentUserEmail = _supabaseClient.auth.currentUser?.email;
 
-      debugPrint('🚀 ========== AuthService._fetchAndStoreUserData START ==========');
+      debugPrint(
+          '🚀 ========== AuthService._fetchAndStoreUserData START ==========');
       debugPrint('🔍 userId: $userId');
       debugPrint('🔍 currentUserEmail: $currentUserEmail');
       debugPrint('🔍 checkDeviceLink: $checkDeviceLink');
@@ -366,7 +399,8 @@ class AuthService extends ChangeNotifier {
 
       debugPrint('📝 profile response: ${response != null ? "FOUND" : "NULL"}');
       if (response != null) {
-        debugPrint('📝 profile data: factory_id=${response['factory_id']}, role=${response['role']}, status=${response['status']}');
+        debugPrint(
+            '📝 profile data: factory_id=${response['factory_id']}, role=${response['role']}, status=${response['status']}');
       }
 
       // 🚨 0. فحص ما إذا كان المستخدم الحالي هو مدير لأحد المصانع عبر بريده الإلكتروني
@@ -421,7 +455,8 @@ class AuthService extends ChangeNotifier {
         final role = isFactoryManager
             ? 'admin'
             : (response['role']?.toString().trim().toLowerCase() ?? 'employee');
-        debugPrint('📝 role to save: $role (isFactoryManager=$isFactoryManager)');
+        debugPrint(
+            '📝 role to save: $role (isFactoryManager=$isFactoryManager)');
 
         debugPrint('📝 حفظ user_role في SafeSecureStorage...');
         await storage.write(key: 'user_role', value: role);
@@ -695,18 +730,21 @@ class AuthService extends ChangeNotifier {
 
           debugPrint('📝 (else) حفظ user_role في SafeSecureStorage: admin');
           await storage.write(key: 'user_role', value: 'admin');
-          debugPrint('📝 (else) حفظ factory_id في SafeSecureStorage: $managerFactoryId');
+          debugPrint(
+              '📝 (else) حفظ factory_id في SafeSecureStorage: $managerFactoryId');
           await storage.write(key: 'factory_id', value: managerFactoryId);
 
           if (Hive.isBoxOpen('settings')) {
             debugPrint('📝 (else) حفظ user_role في Hive settings: admin');
             Hive.box('settings').put('user_role', 'admin');
-            debugPrint('📝 (else) حفظ factory_id في Hive settings: $managerFactoryId');
+            debugPrint(
+                '📝 (else) حفظ factory_id في Hive settings: $managerFactoryId');
             Hive.box('settings').put('factory_id', managerFactoryId);
             Hive.box('settings').put('is_user_logged_in', true);
           }
           if (Hive.isBoxOpen('pairing_vault')) {
-            debugPrint('📝 (else) حفظ factory_id in pairing_vault: $managerFactoryId');
+            debugPrint(
+                '📝 (else) حفظ factory_id in pairing_vault: $managerFactoryId');
             await Hive.box('pairing_vault').put('factory_id', managerFactoryId);
           }
 
@@ -755,8 +793,7 @@ class AuthService extends ChangeNotifier {
           final currentUserEmail = _supabaseClient.auth.currentUser?.email;
 
           if (currentUserEmail != null && currentUserEmail.isNotEmpty) {
-            final managerFactory = await _findManagedFactory(
-                currentUserEmail,
+            final managerFactory = await _findManagedFactory(currentUserEmail,
                 tag: 'AuthService (PGRST116)');
 
             if (managerFactory != null) {
@@ -799,7 +836,8 @@ class AuthService extends ChangeNotifier {
               Hive.box('settings').put('is_user_logged_in', true);
             }
             if (Hive.isBoxOpen('pairing_vault')) {
-              await Hive.box('pairing_vault').put('factory_id', managerFactoryId);
+              await Hive.box('pairing_vault')
+                  .put('factory_id', managerFactoryId);
             }
 
             notifyListeners();
@@ -1058,14 +1096,23 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  /// 🔗 ربط الجهاز بمصنع على مستوى الجهاز (Device Link) — للعامل غير
-  /// المسجل دخولاً (currentUser == null) بعد اعتماد طلب انضمامه.
+  /// 🔗 ربط جهاز عامل معتمد بالمصنع بهوية Supabase حقيقية.
   ///
-  /// يحفظ factory_id و is_device_linked و بريد العامل الوهمي محلياً في نفس
-  /// طبقات التخزين التي يستخدمها مسار الحسابات (SafeSecureStorage →
-  /// SharedPreferences + pairing_vault + settings)، ثم يسجّل الجهاز في سجل
-  /// العامل بالسحابة (best-effort) ويُفعّل المزامنة — كل ذلك دون أي تعديل
-  /// على قاعدة البيانات أو سياساتها، ودون المساس بمسار الحسابات المسجلة.
+  /// للعامل غير المسجل بحساب بريد إلكتروني بعد اعتماد طلب انضمامه
+  /// من مدير المصنع. الخطوات (بالترتيب، وكل خطوة شرط للي بعدها):
+  ///   1. إنشاء/إعادة استخدام جلسة Anonymous Auth (auth.uid صالح).
+  ///   2. ربط خادمي عبر RPC link_approved_worker_device (داخل
+  ///      KillSwitchService.registerDevice) — يتحقق من الطلب المعتمد
+  ///      ويستهلكه مرة واحدة ويربط workers + profiles(role=employee).
+  ///      بدون نجاحه لا تُكتب أي أعلام ربط محلية.
+  ///   3. التحقق من صف profiles (نفس المصنع، role=employee).
+  ///   4. كتابة أعلام الربط المحلية + تفعيل بوابة الجهاز.
+  ///   5. تنزيل بيانات المصنع فعليًا عبر SyncService.initialize()
+  ///      (تنزيل مبدئي لكل جدول) ثم فحص قراءة RLS قابل للتحقق.
+  ///
+  /// عند فشل أي خطوة يُرجع رسالة خطأ عربية دون ترك ربط محلي وهمي،
+  /// ويمكن إعادة المحاولة بأمان (الربط الخادمي idempotent لنفس
+  /// uid+device).
   Future<String?> linkDeviceToFactory({
     required String factoryId,
     String? workerEmail,
@@ -1077,29 +1124,76 @@ class AuthService extends ChangeNotifier {
       if (cleanFactoryId.isEmpty) {
         throw Exception('معرّف المصنع فارغ');
       }
+      final cleanEmail = workerEmail?.trim() ?? '';
+      final cleanCode = joinRequestCode?.trim() ?? '';
+      if (cleanEmail.isEmpty || cleanCode.isEmpty) {
+        return 'تعذر إتمام الربط: لا يوجد طلب انضمام معتمد لهذا الجهاز';
+      }
 
       debugPrint(
-          '🔗 AuthService.linkDeviceToFactory: بدء | factoryId=$cleanFactoryId | workerEmail=$workerEmail | workerName=$workerName | joinRequestCode=$joinRequestCode');
+          '🔗 AuthService.linkDeviceToFactory: بدء | factoryId=$cleanFactoryId | workerEmail=$cleanEmail | joinRequestCode=$cleanCode');
 
+      // ─── 1) هوية الجهاز: جلسة Anonymous Auth ─────────────────────
+      final currentUser = _supabaseClient.auth.currentUser;
+      final isRegisteredUser = currentUser != null &&
+          currentUser.appMetadata['provider'] != 'anonymous';
+      if (isRegisteredUser) {
+        // حماية: هذا المسار لأجهزة العمال المجهولة فقط؛ المسجل يربط
+        // عبر linkToFactory حتى لا تُستبدل عضويته أبدًا بـ employee.
+        return 'هذا الجهاز مسجل بحساب — لا يمكن ربطه كهوية جهاز عامل';
+      }
+      if (currentUser == null) {
+        try {
+          await _supabaseClient.auth.signInAnonymously();
+        } on AuthException catch (e) {
+          return 'تعذر إنشاء هوية جهاز العامل في السحابة '
+              '(تأكد من تفعيل Anonymous Auth): ${e.message}';
+        }
+      }
+      final uid = _supabaseClient.auth.currentUser?.id;
+      if (uid == null || uid.isEmpty) {
+        return 'تعذر إنشاء جلسة جهاز العامل في السحابة';
+      }
+      debugPrint(
+          '🔗 AuthService.linkDeviceToFactory: جلسة جهاز عامل جاهزة | uid=$uid');
+
+      // ─── 2) الربط الخادمي (RPC) — شرط قبل أي كتابة محلية ─────────
+      final linked = await KillSwitchService.instance.registerDevice(
+        email: cleanEmail,
+        factoryId: cleanFactoryId,
+        joinRequestCode: cleanCode,
+      );
+      if (!linked) {
+        return 'تعذر ربط الجهاز بالعامل المعتمد في السحابة. '
+            'تأكد من اعتماد طلب الانضمام ثم أعد المحاولة.';
+      }
+
+      // ─── 3) التحقق من العضوية في profiles ────────────────────────
+      final profile = await _supabaseClient
+          .from('profiles')
+          .select('factory_id, role')
+          .eq('id', uid)
+          .maybeSingle();
+      if (profile == null ||
+          profile['factory_id']?.toString() != cleanFactoryId ||
+          profile['role']?.toString() != 'employee') {
+        return 'تم ربط العامل لكن لم يتم إنشاء عضوية الجهاز '
+            'بالمصنع بعد. أعد المحاولة.';
+      }
+
+      // ─── 4) أعلام الربط المحلية (بعد نجاح الخادم فقط) ────────────
       const storage = SafeSecureStorage();
-      // حفظ اسم العامل المعروض في الواجهة (AppDrawer) إن توفّر
       final cleanWorkerName = workerName?.trim() ?? '';
       if (cleanWorkerName.isNotEmpty) {
-        await storage.write(
-            key: 'linked_worker_name', value: cleanWorkerName);
+        await storage.write(key: 'linked_worker_name', value: cleanWorkerName);
       }
       await storage.write(key: 'factory_id', value: cleanFactoryId);
       await storage.write(key: 'is_device_linked', value: 'true');
       await storage.write(key: 'user_role', value: 'employee');
-      if (workerEmail != null && workerEmail.trim().isNotEmpty) {
-        await storage.write(
-            key: 'linked_worker_email', value: workerEmail.trim());
-      }
+      await storage.write(key: 'linked_worker_email', value: cleanEmail);
 
       // ✅ تفعيل بوابة الجهاز (Gatekeeper bypass) — بدونها يعود التطبيق
       // إلى شاشة إدخال QR/الكود بعد Hot Restart رغم نجاح الربط.
-      // SafeSecureStorage.write يزامن تلقائياً: SharedPreferences +
-      // pairing_vault + FlutterSecureStorage. نضيف settings للتوافق الرجعي.
       await storage.write(key: 'is_device_unlocked', value: 'true');
       await storage.write(key: 'has_valid_code', value: 'true');
       try {
@@ -1119,38 +1213,30 @@ class AuthService extends ChangeNotifier {
       }
 
       _factoryId = cleanFactoryId;
+      _state = _state.copyWith(role: 'employee');
       notifyListeners();
 
-      // ✅ لوج تشخيصي: إعادة قراءة كل مفاتيح الربط بعد الحفظ مباشرة
+      debugPrint(
+          '🔎 AuthService.linkDeviceToFactory: حالة الربط بعد الحفظ | factory_id=$cleanFactoryId | uid=$uid | role=employee');
+
+      // ─── 5) تنزيل بيانات المصنع فعليًا + فحص تحقق ────────────────
+      // SyncService.initialize() ينفّذ التنزيل المبدئي لكل جدول
+      // (جلسات حية، عملاء، عمال، تقارير، آلات...) كلٌّ في try/catch
+      // مستقل، ثم يفتح قنوات Realtime. نجاح إنشاء القنوات وحده ليس
+      // دليل تنزيل — لذا نتحقق بقراءة فعلية محكومة بـ RLS.
+      await SyncService.instance.initialize();
       try {
-        final fId = await storage.read(key: 'factory_id');
-        final linked = await storage.read(key: 'is_device_linked');
-        final wEmail = await storage.read(key: 'linked_worker_email');
-        final unlocked = await storage.read(key: 'is_device_unlocked');
-        final validCode = await storage.read(key: 'has_valid_code');
-        debugPrint(
-            '🔎 AuthService.linkDeviceToFactory: حالة الربط بعد الحفظ | factory_id=$fId | is_device_linked=$linked | linked_worker_email=$wEmail | is_device_unlocked=$unlocked | has_valid_code=$validCode');
+        await _supabaseClient
+            .from('workers')
+            .select('id')
+            .eq('factory_id', cleanFactoryId)
+            .limit(1);
       } catch (e) {
-        debugPrint('⚠️ AuthService.linkDeviceToFactory: فشل لوج الحالة: $e');
+        return 'تم ربط الجهاز بالمصنع لكن تعذر تنزيل بيانات المصنع: $e';
       }
-
-      // تسجيل الجهاز في سجل العامل بالسحابة — ننتظره (best-effort داخلياً)
-      // لضمان اكتمال تحديث device_id/is_device_linked قبل Hot Restart محتمل
-      if (workerEmail != null && workerEmail.trim().isNotEmpty) {
-        debugPrint(
-            '🔗 AuthService.linkDeviceToFactory: استدعاء registerDevice | email=$workerEmail | factoryId=$cleanFactoryId | joinRequestCode=$joinRequestCode');
-        await KillSwitchService.instance.registerDevice(
-          email: workerEmail.trim(),
-          factoryId: cleanFactoryId,
-          joinRequestCode: joinRequestCode,
-        );
-      }
-
-      // تفعيل المزامنة و Real-time channels للمصنع الجديد
-      unawaited(SyncService.instance.initialize());
 
       debugPrint(
-          '✅ AuthService.linkDeviceToFactory: تم ربط الجهاز محلياً بالمصنع $cleanFactoryId');
+          '✅ AuthService.linkDeviceToFactory: تم ربط هوية الجهاز وتنزيل بيانات المصنع $cleanFactoryId');
       return null;
     } catch (e) {
       debugPrint('❌ AuthService.linkDeviceToFactory: $e');

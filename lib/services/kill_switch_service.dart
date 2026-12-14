@@ -139,12 +139,14 @@ class KillSwitchService {
               final oldRole = payload.oldRecord['role'];
 
               debugPrint('  - newStatus: $newStatus');
-              debugPrint('  - newFactoryId: $newFactoryId (old: $oldFactoryId)');
+              debugPrint(
+                  '  - newFactoryId: $newFactoryId (old: $oldFactoryId)');
               debugPrint('  - newRole: $newRole (old: $oldRole)');
 
               // طرد عند تغيير factory_id إلى null (المدير تم استبداله)
               if (newFactoryId == null && oldFactoryId != null) {
-                debugPrint('🚨 KillSwitch (Profile): شرط طرد المدير القديم محقق! factory_id: $oldFactoryId → null');
+                debugPrint(
+                    '🚨 KillSwitch (Profile): شرط طرد المدير القديم محقق! factory_id: $oldFactoryId → null');
                 await forceLogoutForOldManager(
                   reason: 'تم تغيير مدير المصنع. يرجى تسجيل الدخول مجدداً.',
                 );
@@ -153,7 +155,8 @@ class KillSwitchService {
 
               // طرد عند تغيير الدور من admin إلى employee
               if (newRole == 'employee' && oldRole == 'admin') {
-                debugPrint('🚨 KillSwitch (Profile): شرط سحب صلاحيات المدير محقق! role: admin → employee');
+                debugPrint(
+                    '🚨 KillSwitch (Profile): شرط سحب صلاحيات المدير محقق! role: admin → employee');
                 await forceLogoutForOldManager(
                   reason: 'تم سحب صلاحيات المدير. يرجى التواصل مع الإدارة.',
                 );
@@ -250,11 +253,13 @@ class KillSwitchService {
   ///
   /// يُعيِّن device_id و is_device_linked = true في سجل العامل المحدَّد بـ email.
   ///
-  /// [joinRequestCode] = كود طلب الانضمام (إن وُجد). عند توفره تُجرَّب أولاً
-  /// دالة RPC `link_approved_worker_device` في Supabase (SECURITY DEFINER)
-  /// التي تربط الجهاز فقط إذا وُجد طلب انضمام معتمد مطابق — مع fallback آمن
-  /// للتحديث المباشر إذا لم تكن الدالة منشأة بعد أو أعادت false.
-  Future<void> registerDevice({
+  /// [joinRequestCode] = كود طلب الانضمام (إن وُجد). عند توفره يكون الربط
+  /// خادميًا فقط عبر RPC `link_approved_worker_device` (SECURITY DEFINER)
+  /// الذي يربط الجهاز فقط إذا وُجد طلب انضمام معتمد مطابق لهوية الجلسة
+  /// الحالية — وبدون أي fallback للتحديث المباشر، لأن التحديث المباشر
+  /// بمعرفة البريد وحده يسمح لأي مجهول بانتحال ربط أي عامل.
+  /// يُرجع true فقط عند ثبوت الربط، وfalse عند أي فشل.
+  Future<bool> registerDevice({
     required String email,
     required String factoryId,
     String? joinRequestCode,
@@ -275,7 +280,8 @@ class KillSwitchService {
       // المباشر أدناه دون كسر أي مسار قائم.
       final code = joinRequestCode?.trim() ?? '';
       if (code.isNotEmpty) {
-        debugPrint('🔗 KillSwitch.registerDevice: محاولة RPC link_approved_worker_device | code=$code');
+        debugPrint(
+            '🔗 KillSwitch.registerDevice: محاولة RPC link_approved_worker_device | code=$code');
         try {
           final rpcResult = await _supabase.rpc(
             'link_approved_worker_device',
@@ -300,7 +306,8 @@ class KillSwitchService {
                 }).eq('email', email);
               }
             } catch (e) {
-              debugPrint('⚠️ KillSwitch.registerDevice: فشل تحديث fcm_token بعد RPC: $e');
+              debugPrint(
+                  '⚠️ KillSwitch.registerDevice: فشل تحديث fcm_token بعد RPC: $e');
             }
             try {
               final workerRes = await _supabase
@@ -310,30 +317,32 @@ class KillSwitchService {
                   .maybeSingle();
               final workerId = workerRes?['id']?.toString();
               if (workerId != null && workerId.isNotEmpty) {
-                await _storage.write(
-                    key: 'linked_worker_id', value: workerId);
+                await _storage.write(key: 'linked_worker_id', value: workerId);
               }
             } catch (e) {
-              debugPrint('⚠️ KillSwitch.registerDevice: فشل قراءة worker_id بعد RPC: $e');
+              debugPrint(
+                  '⚠️ KillSwitch.registerDevice: فشل قراءة worker_id بعد RPC: $e');
             }
             debugPrint(
                 '✅ KillSwitch.registerDevice: تم ربط الجهاز عبر RPC link_approved_worker_device | email=$email | device=$deviceId');
-            return;
+            return true;
           }
-          // RPC موجود لكن أعاد false (لا طلب معتمد مطابق) → fallback مباشر
+          // لا طلب معتمد مطابق / هوية غير صالحة / استهلاك سابق —
+          // بلا أي تحديث مباشر وبلا نجاح وهمي.
           debugPrint(
-              'ℹ️ KillSwitch.registerDevice: RPC أعاد false — متابعة بالتحديث المباشر');
+              '⛔ KillSwitch.registerDevice: RPC رفض الربط — إيقاف دون fallback');
+          return false;
         } catch (rpcError) {
-          // الدالة غير منشأة بعد في Supabase أو خطأ آخر → fallback آمن
+          // الدالة غير منشأة بعد في Supabase أو خطأ آخر → لا ربط.
+          // (تطبيق Migration ‏20261214 مطلوب — انظر التقرير.)
           debugPrint(
-              '⚠️ KillSwitch.registerDevice: RPC link_approved_worker_device غير متاح — fallback للتحديث المباشر | error=$rpcError');
+              '⛔ KillSwitch.registerDevice: RPC link_approved_worker_device غير متاح — لا fallback | error=$rpcError');
+          return false;
         }
-      } else {
-        debugPrint(
-            'ℹ️ KillSwitch.registerDevice: لا يوجد joinRequestCode — استخدام التحديث المباشر فقط');
       }
 
-      // ─── 2) fallback: التحديث المباشر في جدول workers ────────────────────
+      // ─── 2) بلا كود طلب: مسار الحسابات المسجلة (linkToFactory) ────
+      // المستخدم مسجل بجلسة حقيقية والـ UPDATE مقيد بـ RLS على سجله.
       debugPrint(
           '📤 KillSwitch.registerDevice: التحديث المباشر: UPDATE workers SET device_id=$deviceId, is_device_linked=true WHERE email=$email');
       await _supabase.from('workers').update({
@@ -364,17 +373,21 @@ class KillSwitchService {
         if (cloudLinked && deviceMatches) {
           debugPrint(
               '✅ KillSwitch.registerDevice: تم تسجيل الجهاز سحابياً بنجاح | worker_id=${workerRes['id']} | device_id=$deviceId | is_device_linked=true');
+          return true;
         } else {
           debugPrint(
               '⚠️ KillSwitch.registerDevice: سجل العامل موجود لكن الربط السحابي غير مكتمل | worker_id=${workerRes['id']} | device_id=$cloudDeviceId (expected=$deviceId) | is_device_linked=$cloudLinked — غالباً RLS منع UPDATE أو لم تُطبَّق بعد');
+          return false;
         }
       } else {
         debugPrint(
             '❌ KillSwitch.registerDevice: UPDATE أُرسل لكن لا يوجد سجل workers قابل للقراءة بالـ email=$email في المصنع $factoryId — غالباً RLS منع القراءة/الكتابة بدون جلسة');
+        return false;
       }
     } catch (e) {
       debugPrint(
           '❌ KillSwitch.registerDevice: فشل كامل | email=$email | factory=$factoryId | error=$e');
+      return false;
     }
   }
 
@@ -437,8 +450,7 @@ class KillSwitchService {
           }
 
           if (workerRecord != null) {
-            final isLinked =
-                workerRecord['is_device_linked'] as bool? ?? true;
+            final isLinked = workerRecord['is_device_linked'] as bool? ?? true;
             final remoteDeviceId = workerRecord['device_id']?.toString();
             final localDeviceId = await DeviceManager.getDeviceId();
 
@@ -507,6 +519,13 @@ class KillSwitchService {
           factoryId = profileData['factory_id'] as String?;
           debugPrint('✅ KillSwitch: تم العثور على factory_id: $factoryId');
         } on PostgrestException catch (e) {
+          // جهاز عامل مجهول لم تُنشأ عضويته بعد (قبل إتمام الربط
+          // الخادمي) — لا طرد؛ الربط نفسه هو من ينشئ الـ profile.
+          if (user.appMetadata['provider'] == 'anonymous') {
+            debugPrint(
+                'ℹ️ KillSwitch: جهاز عامل مجهول بلا بروفايل بعد — لا طرد.');
+            return false;
+          }
           // PGRST116 يعني أن RLS منع القراءة = المصنع موقوف!
           if (e.code == 'PGRST116') {
             debugPrint(
@@ -528,6 +547,37 @@ class KillSwitchService {
       if (factoryId == null) {
         debugPrint('⏭️ KillSwitch: غير ممكّن (غير مرتبط بمصنع).');
         return false;
+      }
+
+      // ─── فحص فك ارتباط العامل عند بدء التشغيل (جلسة مجهولة) ───────
+      // المدير يفك الارتباط عبر workers.is_device_linked=false. الجهاز
+      // ذو الجلسة المجهولة لا يمر بفرع user==null أعلاه، لذا نفحص سجل
+      // العامل هنا صراحة حتى لا تستمر جلسة قديمة بالوصول بعد فك الارتباط.
+      // أي خطأ شبكة/RLS يُتجاهل (لا طرد زائف).
+      final storedRole = await _storage.read(key: 'user_role');
+      if (storedRole == 'employee') {
+        try {
+          final linkedWorkerId = await getLinkedWorkerId();
+          if (linkedWorkerId != null && linkedWorkerId.isNotEmpty) {
+            final workerRecord = await _supabase
+                .from('workers')
+                .select('id, is_device_linked')
+                .eq('id', linkedWorkerId)
+                .maybeSingle();
+            if (workerRecord != null &&
+                workerRecord['is_device_linked'] == false) {
+              debugPrint(
+                  '🚨 KillSwitch: سجل العامل مفكوك الارتباط سحابياً — تنفيذ الطرد.');
+              await forceLogout(
+                  onForcedLogout: onForcedLogout,
+                  clearProfileFactoryId: true,
+                  reason: 'تم فك ارتباط الجهاز بواسطة الإدارة.');
+              return true;
+            }
+          }
+        } catch (e) {
+          debugPrint('⚠️ KillSwitch: فحص فك ارتباط العامل فشل (لا طرد): $e');
+        }
       }
 
       // 3. التأكد من حالة المصنع في جدول factories
@@ -779,7 +829,8 @@ class KillSwitchService {
     String reason = 'تم تغيير مدير المصنع. يرجى تسجيل الدخول مجدداً.',
   }) async {
     try {
-      debugPrint('🚨 KillSwitch.forceLogoutForOldManager: بدء إلغاء ربط الجهاز الكامل...');
+      debugPrint(
+          '🚨 KillSwitch.forceLogoutForOldManager: بدء إلغاء ربط الجهاز الكامل...');
 
       // 1. مسح جميع بيانات الربط من التخزين الآمن (SafeSecureStorage)
       //    هذا يحذف المفاتيح من SharedPreferences و Hive (pairing_vault/settings)
@@ -919,7 +970,8 @@ class KillSwitchService {
       final callback = onForcedLogout ?? _onForcedLogout;
       callback?.call(reason);
 
-      debugPrint('✅ KillSwitch.forceLogoutForOldManager: تم إلغاء ربط الجهاز بالكامل');
+      debugPrint(
+          '✅ KillSwitch.forceLogoutForOldManager: تم إلغاء ربط الجهاز بالكامل');
     } catch (e) {
       debugPrint('❌ KillSwitch.forceLogoutForOldManager: $e');
     }

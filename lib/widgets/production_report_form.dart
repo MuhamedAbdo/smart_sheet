@@ -846,9 +846,12 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
       _selectedMachineName = 'خط الإنتاج';
     }
 
-    // قائمة العمال (مع إزالة التكرارات وترتيبهم)
-    final List<String> workerNames =
-        WorkerUtils.getSortedWorkers(dept).map((w) => w.name).toSet().toList();
+    // قائمة العمال (مع إزالة التكرارات مع الحفاظ على الترتيب)
+    final seen = <String>{};
+    final List<String> workerNames = WorkerUtils.getSortedWorkers(dept)
+        .map((w) => w.name)
+        .where((name) => seen.add(name))
+        .toList();
 
     // إذا كانت القيمة المخزّنة غير موجودة في القائمة — أضفها مؤقتاً للتوافق
     if (_selectedMachineName != null &&
@@ -856,10 +859,11 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
         !machineNames.contains(_selectedMachineName)) {
       machineNames.insert(0, _selectedMachineName!);
     }
+    // للفني: نضيفه في النهاية بدلاً من البداية للحفاظ على الترتيب حسب الدور
     if (_selectedTechnicianName != null &&
         _selectedTechnicianName!.isNotEmpty &&
         !workerNames.contains(_selectedTechnicianName)) {
-      workerNames.insert(0, _selectedTechnicianName!);
+      workerNames.add(_selectedTechnicianName!);
     }
 
     return Row(

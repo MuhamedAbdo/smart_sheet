@@ -770,8 +770,12 @@ class _AddStapleProductionReportScreenState
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final sortedWorkers = WorkerUtils.getSortedWorkers('staples');
-    final technicianNames =
-        sortedWorkers.map((e) => e.name).toSet().toList(); // unique names
+    // إزالة التكرارات مع الحفاظ على الترتيب
+    final seen = <String>{};
+    final technicianNames = sortedWorkers
+        .map((e) => e.name)
+        .where((name) => seen.add(name))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(

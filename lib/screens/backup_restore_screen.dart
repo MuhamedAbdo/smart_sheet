@@ -19,6 +19,7 @@ import 'package:smart_sheet/services/pairing_service.dart';
 import 'package:smart_sheet/services/join_request_service.dart';
 import 'package:smart_sheet/screens/worker_join_waiting_screen.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
+import 'package:smart_sheet/utils/device_manager.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 enum _BackupAction {
@@ -29,6 +30,25 @@ enum _BackupAction {
   localRestore,
   generateCode,
   linkFactory,
+}
+
+/// قرار تفعيل زر الاستعادة السحابية — مصدر وحيد يتحكم معًا في
+/// التعطيل (onPressed) واللون والتسمية حتى لا يختلف الشكل عن الحالة.
+///
+/// - مع ZIP صالح: المسار القديم كما هو (جلسة أي نوع أو ربط محلي قديم).
+/// - بلا ZIP: تنزيل بيانات المصنع من السحابة — يتاح لجلسة صالحة ذات
+///   عضوية معتمدة (profiles)، أو لجهاز مرتبط محليًا ليحاول إصلاح
+///   هويته خادميًا عند الضغط (التحقق الفعلي قبل أي تنزيل داخل
+///   `_handleCloudRestore`؛ لا تنزيل بمجرد factory_id محلي).
+@visibleForTesting
+bool cloudRestoreEnabled({
+  required bool hasBackup,
+  required bool hasSession,
+  required bool hasFactoryMembership,
+  required bool isLinkedToFactory,
+}) {
+  if (hasBackup) return hasSession || isLinkedToFactory;
+  return (hasSession && hasFactoryMembership) || isLinkedToFactory;
 }
 
 class BackupRestoreScreen extends StatefulWidget {
@@ -47,6 +67,8 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   String? _message;
   bool _hasBackup = false;
   bool _isAuthenticated = false;
+  bool _hasSession = false;
+  bool _hasFactoryMembership = false;
 
   @override
   void initState() {
@@ -84,9 +106,36 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Future<void> _checkAuthenticationStatus() async {
     final user = Supabase.instance.client.auth.currentUser;
+    // _isAuthenticated تعني حسابًا مسجلًا (بريد/جوجل) — تُستخدم لزر
+    // الرفع وأيقونة التحديث كما كانت. جلسة جهاز العامل المجهولة
+    // (Anonymous) تُحسب في _hasSession وعضويتها في _hasFactoryMembership.
+    final isRegistered =
+        user != null && user.appMetadata['provider'] != 'anonymous';
+
+    bool membership = false;
+    if (user != null) {
+      try {
+        final factoryId = await SupabaseManager.getFactoryId();
+        if (factoryId != null && factoryId.isNotEmpty) {
+          final profile = await Supabase.instance.client
+              .from('profiles')
+              .select('factory_id, status')
+              .eq('id', user.id)
+              .maybeSingle();
+          membership = profile != null &&
+              profile['factory_id']?.toString() == factoryId &&
+              profile['status']?.toString() != 'suspended';
+        }
+      } catch (_) {
+        membership = false;
+      }
+    }
+
     if (mounted) {
       setState(() {
-        _isAuthenticated = user != null;
+        _isAuthenticated = isRegistered;
+        _hasSession = user != null;
+        _hasFactoryMembership = membership;
       });
     }
   }
@@ -183,9 +232,48 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
   }
 
   Future<void> _handleCloudRestore() async {
-    final user = Supabase.instance.client.auth.currentUser;
-    // جهاز مرتبط بمصنع (عامل/مساعد) يمكنه استعادة نسخة المصنع دون تسجيل دخول
-    if (user == null && !_isLinkedToFactory) {
+    var user = Supabase.instance.client.auth.currentUser;
+    final hasZip = _hasBackup;
+
+    if (!hasZip) {
+      // ─── بلا ZIP: تنزيل بيانات المصنع — تحقق قبل أي حوار/تنزيل ───
+      if (user != null) {
+        final fid = await SupabaseManager.getFactoryId();
+        bool membershipOk = false;
+        try {
+          final profile = await Supabase.instance.client
+              .from('profiles')
+              .select('factory_id, status')
+              .eq('id', user.id)
+              .maybeSingle();
+          membershipOk = fid != null &&
+              profile != null &&
+              profile['factory_id']?.toString() == fid &&
+              profile['status']?.toString() != 'suspended';
+        } catch (_) {}
+        if (!membershipOk) {
+          if (mounted) {
+            setState(() {
+              _message = '❌ لا توجد عضوية معتمدة لهذا الجهاز في المصنع بعد. '
+                  'اعتمد طلب الانضمام من المدير أولًا ثم أعد المحاولة.';
+            });
+          }
+          return;
+        }
+      } else if (!_isLinkedToFactory) {
+        if (mounted) {
+          UIUtils.showInfoSnackBar(
+            message: "يجب تسجيل الدخول أولاً",
+            backgroundColor: Colors.redAccent,
+            icon: Icons.login_outlined,
+          );
+        }
+        return;
+      }
+      // user == null + مرتبط محليًا: إصلاح الهوية خادميًا عند التنفيذ
+      // أدناه (بحث طلب معتمد + Anonymous Auth + RPC) قبل أي تنزيل.
+    } else if (user == null && !_isLinkedToFactory) {
+      // مسار ZIP القديم: حساب مسجل أو جهاز مرتبط محليًا (كما كان).
       if (mounted) {
         UIUtils.showInfoSnackBar(
           message: "يجب تسجيل الدخول أولاً",
@@ -196,12 +284,14 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       return;
     }
 
+    if (!mounted) return;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('⚠️ تأكيد الاستعادة'),
-        content: const Text(
-            'سيتم حذف البيانات الحالية واستبدالها بنسختك الاحتياطية المحفوظة على السحابة. لا تغلق التطبيق أثناء العملية.'),
+        content: Text(hasZip
+            ? 'سيتم حذف البيانات الحالية واستبدالها بنسختك الاحتياطية المحفوظة على السحابة. لا تغلق التطبيق أثناء العملية.'
+            : 'لا توجد نسخة ZIP على السحابة. سيتم تنزيل بيانات المصنع مباشرة من السحابة وفق صلاحيات جهازك المعتمدة دون حذف بياناتك المحلية. لا تغلق التطبيق أثناء العملية.'),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -213,7 +303,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
       ),
     );
 
-    if (confirmed != true) return;
+    if (!mounted || confirmed != true) return;
 
     setState(() {
       _activeAction = _BackupAction.cloudRestore;
@@ -227,6 +317,85 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
         if (mounted) {
           setState(() {
             _message = '❌ فشل الاستعادة: تعذر العثور على معرّف المصنع';
+          });
+        }
+        return;
+      }
+
+      // إذا لم توجد نسخة ZIP، نفّذ تنزيل بيانات المصنع من السحابة
+      if (!hasZip) {
+        if (mounted) {
+          setState(() {
+            _message = 'جاري تنزيل بيانات المصنع من السحابة...';
+          });
+        }
+
+        if (user == null) {
+          // ─── إصلاح هوية جهاز قديم مرتبط محليًا بلا جلسة ──────────
+          // نجد طلب الانضمام المعتمد بمعرّف الجهاز، ثم ننشئ هوية
+          // مجهولة ونربط خادميًا (RPC) — ولا تنزيل قبل نجاح الربط.
+          final deviceId = await DeviceManager.getDeviceId();
+          final approved =
+              await JoinRequestService().findApprovedRequestForDevice(deviceId);
+          if (approved == null) {
+            if (mounted) {
+              setState(() {
+                _message =
+                    '❌ لم يتم العثور على طلب انضمام معتمد لهذا الجهاز في السحابة. '
+                    'تواصل مع مدير المصنع لاعتماد جهازك أولًا.';
+              });
+            }
+            return;
+          }
+          if (!mounted) return;
+          final linkError =
+              await context.read<AuthService>().linkDeviceToFactory(
+                    factoryId: approved['factory']?.toString() ?? factoryId,
+                    workerEmail: approved['email']?.toString(),
+                    workerName: approved['name']?.toString(),
+                    joinRequestCode: approved['code']?.toString(),
+                  );
+          if (linkError != null) {
+            if (mounted) {
+              setState(() {
+                _message = '❌ $linkError';
+              });
+            }
+            return;
+          }
+          // linkDeviceToFactory أنشأ الهوية والعضوية ونزّل البيانات
+          // وتحقق بقراءة فعلية — نحدّث حالة الجلسة/العضوية هنا.
+          user = Supabase.instance.client.auth.currentUser;
+          await _checkAuthenticationStatus();
+          if (mounted) {
+            setState(() {
+              _message = '✅ تم إنشاء هوية الجهاز وتنزيل بيانات المصنع بنجاح';
+            });
+          }
+          return;
+        }
+
+        // تنزيل فعلي لكل جداول المصنع (initialize ينفّذ _init* لكل
+        // جدول في try/catch مستقل) ثم فحص قراءة RLS قابل للتحقق —
+        // نجاح فتح قنوات Realtime وحده لا يُعد نجاح تنزيل.
+        await SyncService.instance.initialize();
+        try {
+          await Supabase.instance.client
+              .from('workers')
+              .select('id')
+              .eq('factory_id', factoryId)
+              .limit(1);
+        } catch (e) {
+          if (mounted) {
+            setState(() {
+              _message = '❌ تعذر تنزيل بيانات المصنع من السحابة: $e';
+            });
+          }
+          return;
+        }
+        if (mounted) {
+          setState(() {
+            _message = '✅ تم تنزيل بيانات المصنع من السحابة بنجاح';
           });
         }
         return;
@@ -577,6 +746,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                       });
 
                       await _checkBackupExists();
+                      await _checkAuthenticationStatus();
                       final result = await authService.refreshUserData();
 
                       if (!context.mounted) return;
@@ -813,9 +983,13 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
                     color: _hasBackup ? Colors.green : Colors.grey,
                   ),
                 ),
-                const Text(
-                  'آخر نسخة محفوظة على السحابة',
-                  style: TextStyle(fontSize: 12, color: Colors.grey),
+                Text(
+                  _hasBackup
+                      ? 'آخر نسخة محفوظة على السحابة'
+                      : (_hasFactoryMembership || _isLinkedToFactory
+                          ? 'يمكن تنزيل بيانات المصنع من السحابة مباشرة'
+                          : 'اربط الجهاز واعتمد عضويته لتنزيل بيانات المصنع'),
+                  style: const TextStyle(fontSize: 12, color: Colors.grey),
                 ),
               ],
             ),
@@ -901,13 +1075,19 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
 
   Widget _buildRestoreButton() {
     final isRestoring = _activeAction == _BackupAction.cloudRestore;
-    // الاستعادة متاحة للمستخدم المسجل أو لأي جهاز مرتبط بمصنع
-    final canRestore = _isAuthenticated || _isLinkedToFactory;
+    // مصدر وحيد (cloudRestoreEnabled) للتعطيل واللون والتسمية معًا:
+    // مفعّل ⇒ برتقالي وقابل للضغط، معطّل ⇒ رمادي. بلا ZIP التسمية
+    // توضح أنه تنزيل مباشر من السحابة لا استعادة ملف ZIP.
+    final allowRestore = cloudRestoreEnabled(
+      hasBackup: _hasBackup,
+      hasSession: _hasSession,
+      hasFactoryMembership: _hasFactoryMembership,
+      isLinkedToFactory: _isLinkedToFactory,
+    );
+    final enabled = !_isBusy && allowRestore;
 
     return ElevatedButton.icon(
-      onPressed: (_isBusy || !_hasBackup || !canRestore)
-          ? null
-          : _handleCloudRestore,
+      onPressed: enabled ? _handleCloudRestore : null,
       icon: isRestoring
           ? const SizedBox(
               width: 20,
@@ -917,12 +1097,16 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
             )
           : const Icon(Icons.cloud_download),
       label: Text(
-        isRestoring ? 'جاري استعادة البيانات...' : 'استعادة البيانات',
+        isRestoring
+            ? 'جاري استعادة البيانات...'
+            : _hasBackup
+                ? 'استعادة البيانات'
+                : 'تنزيل بيانات المصنع من السحابة',
         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
       ),
       style: ElevatedButton.styleFrom(
         minimumSize: const Size(double.infinity, 56),
-        backgroundColor: _hasBackup ? Colors.orange : Colors.grey,
+        backgroundColor: allowRestore ? Colors.orange : Colors.grey,
         foregroundColor: Colors.white,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(8),
@@ -1279,6 +1463,7 @@ class _BackupRestoreScreenState extends State<BackupRestoreScreen> {
             );
             await authService.refreshUserData();
             await _checkBackupExists();
+            unawaited(SyncService.instance.initialize());
           } else {
             UIUtils.showInfoSnackBar(
               message: error,

@@ -8,7 +8,6 @@ import 'package:uuid/uuid.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/server_time_service.dart';
 
-
 class StartStapleJobScreen extends StatefulWidget {
   final Map<String, dynamic>? initialData;
   const StartStapleJobScreen({super.key, this.initialData});
@@ -52,6 +51,7 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
     _orderNumberController.dispose();
     super.dispose();
   }
+
   Future<void> _saveSession({required bool isScheduled}) async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -104,7 +104,8 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
         startTime: ServerTimeService.nowUtc,
         downtimeIntervals: [],
         lastStateChange: ServerTimeService.nowUtc,
-        crewMembers: _selectedCrewMembers.isNotEmpty ? _selectedCrewMembers : null,
+        crewMembers:
+            _selectedCrewMembers.isNotEmpty ? _selectedCrewMembers : null,
         department: 'staples',
         dimensions: () {
           final d = Map<String, dynamic>.from(
@@ -167,7 +168,6 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
       }
     }
   }
-
 
   Future<void> _saveNewMachineIfNeeded(String machineName) async {
     if (machineName.isEmpty) return;
@@ -465,7 +465,12 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
     final sortedWorkers = WorkerUtils.getSortedWorkers('staples');
-    final technicianNames = sortedWorkers.map((e) => e.name).toSet().toList();
+    // إزالة التكرارات مع الحفاظ على الترتيب
+    final seen = <String>{};
+    final technicianNames = sortedWorkers
+        .map((e) => e.name)
+        .where((name) => seen.add(name))
+        .toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -564,7 +569,9 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                       children: [
                         Expanded(
                           child: ElevatedButton.icon(
-                            onPressed: _isLoading ? null : () => _saveSession(isScheduled: true),
+                            onPressed: _isLoading
+                                ? null
+                                : () => _saveSession(isScheduled: true),
                             icon: _isLoading
                                 ? const SizedBox.shrink()
                                 : const Icon(Icons.schedule, size: 24),
@@ -578,7 +585,8 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                                 : const Text(
                                     'جدولة ⏰',
                                     style: TextStyle(
-                                        fontSize: 18, fontWeight: FontWeight.bold),
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold),
                                   ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.blue.shade600,
@@ -594,7 +602,9 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                         const SizedBox(width: 12),
                         Expanded(
                           child: ElevatedButton.icon(
-                            onPressed: _isLoading ? null : () => _saveSession(isScheduled: false),
+                            onPressed: _isLoading
+                                ? null
+                                : () => _saveSession(isScheduled: false),
                             icon: _isLoading
                                 ? const SizedBox.shrink()
                                 : const Icon(Icons.flash_on, size: 28),
@@ -608,7 +618,8 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                                 : const Text(
                                     'ابدأ التشغيل الآن ⚡',
                                     style: TextStyle(
-                                        fontSize: 18, fontWeight: FontWeight.bold),
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.bold),
                                   ),
                             style: ElevatedButton.styleFrom(
                               backgroundColor: Colors.green.shade600,

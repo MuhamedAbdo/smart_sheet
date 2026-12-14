@@ -37,55 +37,67 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
       return;
     }
 
+    final normalizedCode =
+        code.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (normalizedCode.isEmpty) {
+      _showError('الكود غير صحيح أو تم استخدامه مسبقاً أو منتهي الصلاحية');
+      return;
+    }
+
     setState(() {
       _isLoading = true;
     });
 
     try {
-      bool isValid = false;
+      Map<String, dynamic>? pairingCode;
 
-      // 1. استدعاء الدالة البرمجية validate_invitation_code من Supabase (تتحقق فقط من الكود دون factory_id)
+      // كود الربط بالمصنع وحده يحمل factory_id. أكواد الدعوة العامة قد تُحفظ
+      // في الجدول نفسه دون factory_id، ويجب أن تظل صالحة لبوابة الدخول.
+      if (normalizedCode.length <= 6) {
+        pairingCode = await Supabase.instance.client
+            .from('pairing_codes')
+            .select('factory_id, is_used, expires_at')
+            .eq('code', normalizedCode)
+            .maybeSingle();
+
+        final factoryId = pairingCode?['factory_id']?.toString().trim() ?? '';
+        if (factoryId.isNotEmpty) {
+          await _startJoinRequest(normalizedCode);
+          return;
+        }
+      }
+
+      bool isValid = false;
       try {
         final response = await Supabase.instance.client.rpc(
           'validate_invitation_code',
-          params: {'p_code': code},
+          params: {'p_code': normalizedCode},
         );
-        if (response == true) {
-          isValid = true;
-        }
+        isValid = response == true;
       } catch (rpcError) {
         debugPrint('⚠️ validate_invitation_code RPC info/error: $rpcError');
       }
 
-      // 2. التحقق المباشر من جدول pairing_codes (تطابق الكود + is_used = false + الصلاحية expires_at)
-      if (!isValid) {
-        final res = await Supabase.instance.client
-            .from('pairing_codes')
-            .select()
-            .eq('code', code)
-            .maybeSingle();
+      // التوافق مع الأكواد العامة المخزنة في pairing_codes دون factory_id
+      // في حال تعذر التحقق عبر RPC.
+      if (!isValid && pairingCode != null) {
+        final isUsed = pairingCode['is_used'] == true;
+        var isExpired = false;
+        final expiresAt = DateTime.tryParse(
+          pairingCode['expires_at']?.toString() ?? '',
+        );
+        if (expiresAt != null && DateTime.now().toUtc().isAfter(expiresAt)) {
+          isExpired = true;
+        }
 
-        if (res != null) {
-          final isUsed = res['is_used'] == true;
-          bool isExpired = false;
-          if (res['expires_at'] != null) {
-            final expiresAt = DateTime.tryParse(res['expires_at'].toString());
-            if (expiresAt != null &&
-                DateTime.now().toUtc().isAfter(expiresAt)) {
-              isExpired = true;
-            }
-          }
-
-          if (!isUsed && !isExpired) {
-            isValid = true;
-            // تحديث الكود ليكون مستخدماً لمنع تكرار استخدامه
-            try {
-              await Supabase.instance.client
-                  .from('pairing_codes')
-                  .update({'is_used': true}).eq('code', code);
-            } catch (uErr) {
-              debugPrint('⚠️ pairing_codes update error: $uErr');
-            }
+        if (!isUsed && !isExpired) {
+          isValid = true;
+          try {
+            await Supabase.instance.client
+                .from('pairing_codes')
+                .update({'is_used': true}).eq('code', normalizedCode);
+          } catch (updateError) {
+            debugPrint('⚠️ pairing_codes update error: $updateError');
           }
         }
       }

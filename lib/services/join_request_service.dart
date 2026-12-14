@@ -94,8 +94,8 @@ class JoinRequestService {
     final clean = input.trim();
     if (clean.isEmpty) throw Exception('الكود فارغ');
 
-    if (clean.length <= 6) {
-      final code = clean.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    final code = clean.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (code.length <= 6) {
       final row = await _supabase
           .from('pairing_codes')
           .select()
@@ -165,9 +165,7 @@ class JoinRequestService {
       final reqEmail = payload['email']?.toString().toLowerCase() ?? '';
       final reqDevice = payload['device_id']?.toString() ?? '';
       final match = reqEmail == email ||
-          (deviceId != null &&
-              deviceId.isNotEmpty &&
-              reqDevice == deviceId);
+          (deviceId != null && deviceId.isNotEmpty && reqDevice == deviceId);
       if (!match) continue;
 
       var status = payload['status']?.toString() ?? 'pending';
@@ -368,9 +366,35 @@ class JoinRequestService {
     }
   }
 
-  /// تحديث حالة طلب انضمام (approved / rejected) — يعلّم is_used أيضاً
-  /// حتى لا يعود pending بعد القرار.
+  /// تحديث حالة طلب انضمام (approved / rejected) — يفضّل RPC خادمي
+  /// `decide_join_request` الذي يتحقق من صلاحية المدير (بروفايل
+  /// admin/hr لنفس المصنع أو Super Admin) قبل تغيير الحالة.
+  ///
+  /// إذا لم تكن الدالة منشورة بعد (الترحيل 20261214 غير مُطبَّق — لا
+  /// fallback مقصود في registerDevice لكن هنا يُحافَظ على مسار الاعتماد
+  /// القديم حتى لا تتعطل إدارة الطلبات)، نعود للتحديث المباشر القديم.
+  /// رفض RPC الصريح (نتيجة false) لا يسقط على المسار المباشر أبدًا.
   Future<bool> updateRequestStatus(String code, String status) async {
+    try {
+      final result = await _supabase.rpc(
+        'decide_join_request',
+        params: {'p_code': code, 'p_status': status},
+      );
+      final ok = result == true;
+      debugPrint(
+          '💾 JoinRequest.updateRequestStatus: RPC decide_join_request → $ok | code=$code | status=$status');
+      return ok;
+    } catch (e) {
+      debugPrint(
+          '⚠️ JoinRequest.updateRequestStatus: RPC غير متاح — fallback للتحديث المباشر | error=$e');
+      return _updateRequestStatusDirect(code, status);
+    }
+  }
+
+  /// المسار القديم: تحديث مباشر في pairing_codes (يعمل قبل نشر
+  /// دالة decide_join_request). يُعلّم is_used أيضاً حتى لا يعود
+  /// الطلب pending بعد القرار.
+  Future<bool> _updateRequestStatusDirect(String code, String status) async {
     try {
       final row = await _supabase
           .from('pairing_codes')
@@ -390,9 +414,38 @@ class JoinRequestService {
       }).eq('code', code);
       return true;
     } catch (e) {
-      debugPrint('❌ JoinRequest.updateRequestStatus: $e');
+      debugPrint('❌ JoinRequest.updateRequestStatus (direct): $e');
       return false;
     }
+  }
+
+  /// البحث عن طلب انضمام معتمد (approved) بجهاز محدد.
+  ///
+  /// يُستخدم لإصلاح الأجهزة المرتبطة محليًا قبل وجود هوية Supabase
+  /// (linkedWorkerEmail موجود لكن لا جلسة ولا profiles): نجد كود
+  /// الطلب المعتمد بمعرّف الجهاز ثم يربطه `linkDeviceToFactory`
+  /// خادميًا. يعيد {code, factory, email, name, ...} أو null.
+  Future<Map<String, dynamic>?> findApprovedRequestForDevice(
+      String deviceId) async {
+    final cleanDeviceId = deviceId.trim();
+    if (cleanDeviceId.isEmpty) return null;
+    try {
+      final res = await _supabase
+          .from('pairing_codes')
+          .select()
+          .order('created_at', ascending: false)
+          .limit(200);
+      for (final row in res) {
+        final payload = decodePayload(row['factory_id']?.toString());
+        if (payload == null) continue;
+        if (payload['status']?.toString() != 'approved') continue;
+        if (payload['device_id']?.toString() != cleanDeviceId) continue;
+        return {'code': row['code'].toString(), ...payload};
+      }
+    } catch (e) {
+      debugPrint('❌ JoinRequest.findApprovedRequestForDevice: $e');
+    }
+    return null;
   }
 
   /// إلغاء طلب انضمام (حذف الصف) — يستخدمه العامل لإلغاء طلبه.

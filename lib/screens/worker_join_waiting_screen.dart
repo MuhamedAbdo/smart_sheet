@@ -86,9 +86,7 @@ class _WorkerJoinWaitingScreenState extends State<WorkerJoinWaitingScreen> {
       _status = status;
     });
 
-    if (status == 'approved' &&
-        _factoryId != null &&
-        _factoryId!.isNotEmpty) {
+    if (status == 'approved' && _factoryId != null && _factoryId!.isNotEmpty) {
       await _completeLink(_factoryId!);
     } else if (status != 'pending' &&
         status != 'approved' &&
@@ -105,12 +103,15 @@ class _WorkerJoinWaitingScreenState extends State<WorkerJoinWaitingScreen> {
 
     try {
       final authService = context.read<AuthService>();
-      final isAnonymousDevice =
-          Supabase.instance.client.auth.currentUser == null;
+      final currentUser = Supabase.instance.client.auth.currentUser;
+      // جهاز عامل: بلا جلسة بعد، أو بجلسة مجهولة أُنشئت في محاولة
+      // ربط سابقة (retry) — كلا الحالتين يمر بمسار هوية الجهاز.
+      final isAnonymousDevice = currentUser == null ||
+          currentUser.appMetadata['provider'] == 'anonymous';
 
       // مسار الحسابات المسجلة: ربط عبر profiles كالمعتاد.
-      // مسار الجهاز غير المسجل: ربط محلي على مستوى الجهاز (factory_id +
-      // is_device_linked + بريد العامل) دون اشتراط جلسة Supabase.
+      // مسار الجهاز غير المسجل: إنشاء هوية مجهولة + ربط خادمي عبر RPC
+      // (linkDeviceToFactory) قبل أي حفظ محلي للارتباط.
       debugPrint(
           '🔗 WorkerJoinWaitingScreen._completeLink: بدء الربط | isAnonymousDevice=$isAnonymousDevice | factoryId=$factoryId | workerEmail=$_workerEmail | workerName=$_workerName | requestCode=${widget.requestCode}');
       final error = isAnonymousDevice
@@ -124,10 +125,12 @@ class _WorkerJoinWaitingScreenState extends State<WorkerJoinWaitingScreen> {
               factoryId,
               joinRequestCode: widget.requestCode,
             );
-      await _clearPendingRequest();
-
       if (!mounted) return;
       if (error == null) {
+        // مسح الطلب المحلي فقط بعد نجاح الربط الخادمي والتنزيل؛
+        // عند الفشل يبقى الطلب لإتاحة إعادة المحاولة/الاستئناف.
+        await _clearPendingRequest();
+        if (!mounted) return;
         UIUtils.showInfoSnackBar(
           message: 'تم اعتماد طلبك وربط جهازك بالمصنع بنجاح',
           backgroundColor: Colors.green,

@@ -1401,6 +1401,14 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
         updateData['phone'] = requestPhone.trim();
       }
 
+      // تحديث البريد من طلب الانضمام: ربط جهاز العامل خادميًا
+      // (link_approved_worker_device) يبحث عن سجل العامل بهذا البريد
+      // بالضبط، وبدونه يبقى البريد null ويرفض الخادم الربط رغم اعتماد
+      // الطلب (نفس ما يفعله مسار _approveJoinRequest عند الإنشاء).
+      if (requestEmail.trim().isNotEmpty) {
+        updateData['email'] = requestEmail.trim();
+      }
+
       // تحديث سجل العامل الموجود (لا إنشاء جديد)
       await _supabase.from('workers').update(updateData).eq('id', workerId);
 
@@ -1427,6 +1435,9 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
           final existingWorker = box.get(workerId);
           if (existingWorker != null) {
             existingWorker.name = updateData['name'] as String;
+            if (requestEmail.trim().isNotEmpty) {
+              existingWorker.email = requestEmail.trim();
+            }
             existingWorker.department = newDepartment;
             existingWorker.job = newJob;
             existingWorker.canAdd = canAdd;
@@ -1471,11 +1482,15 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
         debugPrint('⚠️ LinkedAccounts: فشل تحديث Hive المحلي: $e');
       }
 
-      // تعليم طلب الانضمام كـ approved
+      // تعليم طلب الانضمام كـ approved (idempotent: إعادة المحاولة آمنة)
       final marked =
           await JoinRequestService().updateRequestStatus(code, 'approved');
       if (!marked) {
-        throw Exception('تم تحديث العامل لكن تعذر تحديث حالة الطلب');
+        // تحقق: قد يكون الطلب معتمدًا بالفعل (retry آمن)
+        final status = await JoinRequestService().getRequestStatus(code);
+        if (status['status']?.toString() != 'approved') {
+          throw Exception('تم تحديث العامل لكن تعذر تحديث حالة الطلب');
+        }
       }
 
       if (mounted) Navigator.pop(context); // إغلاق نافذة التحميل
