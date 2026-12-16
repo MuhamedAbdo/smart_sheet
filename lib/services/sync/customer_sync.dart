@@ -636,7 +636,7 @@ mixin CustomerSync on SyncServiceBase {
         }
 
         debugPrint(
-          '🗑️ [customers] وصل طلب حذف: $clientName (sync_id=$syncId, id=$remoteId)');
+            '🗑️ [customers] وصل طلب حذف: $clientName (sync_id=$syncId, id=$remoteId)');
         final deleted = await _deleteFromBoxByAnyId(box,
             syncId: syncId, remoteId: remoteId);
         if (!deleted && isClientRecord && clientName.isNotEmpty) {
@@ -763,6 +763,36 @@ mixin CustomerSync on SyncServiceBase {
     }
   }
 
+  Future<bool> _hasPendingLocalCustomerNameUpdate({
+    required String syncId,
+    required String localClientName,
+  }) async {
+    try {
+      final queueBox = Hive.isBoxOpen('sync_queue')
+          ? Hive.box('sync_queue')
+          : await Hive.openBox('sync_queue');
+      for (var i = 0; i < queueBox.length; i++) {
+        final item = queueBox.getAt(i);
+        if (item is! Map || item['table']?.toString() != 'customers') continue;
+        final operation = item['operation']?.toString();
+        if (operation == 'delete' || operation == 'batch_delete') continue;
+        final data = item['data'];
+        if (data is! Map) continue;
+        final queuedSyncId =
+            data['sync_id']?.toString().trim() ?? data['id']?.toString().trim();
+        if (queuedSyncId != syncId) continue;
+        final queuedClientName = data['client_name']?.toString().trim() ??
+            data['clientName']?.toString().trim();
+        if (queuedClientName == localClientName) return true;
+      }
+    } catch (error) {
+      debugPrint(
+        '⚠️ CustomerSync: تعذر فحص طابور المزامنة لحماية clientName: $error',
+      );
+    }
+    return false;
+  }
+
   Future<void> _mergeLocalCustomerFields(
     Map<String, dynamic> newRecord,
     Map<dynamic, dynamic> existingRecord,
@@ -794,6 +824,18 @@ mixin CustomerSync on SyncServiceBase {
         (recordFactoryId(newRecord) ?? factoryId) != factoryId ||
         (recordFactoryId(existingRecord) ?? factoryId) != factoryId) {
       return;
+    }
+
+    final incomingClientName = newRecord['clientName']?.toString().trim() ?? '';
+    final existingClientName =
+        existingRecord['clientName']?.toString().trim() ?? '';
+    if (existingClientName.isNotEmpty &&
+        existingClientName != incomingClientName &&
+        await _hasPendingLocalCustomerNameUpdate(
+          syncId: incomingSyncId,
+          localClientName: existingClientName,
+        )) {
+      newRecord['clientName'] = existingRecord['clientName'];
     }
 
     final serverImageReferences = <String>[];

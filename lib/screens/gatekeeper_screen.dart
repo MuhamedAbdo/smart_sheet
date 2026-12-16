@@ -50,19 +50,25 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
 
     try {
       Map<String, dynamic>? pairingCode;
+      var storedCode = normalizedCode;
 
       // كود الربط بالمصنع وحده يحمل factory_id. أكواد الدعوة العامة قد تُحفظ
       // في الجدول نفسه دون factory_id، ويجب أن تظل صالحة لبوابة الدخول.
       if (normalizedCode.length <= 6) {
         pairingCode = await Supabase.instance.client
             .from('pairing_codes')
-            .select('factory_id, is_used, expires_at')
-            .eq('code', normalizedCode)
+            .select('code, factory_id, is_used, expires_at')
+            .ilike('code', normalizedCode)
             .maybeSingle();
+
+        final actualCode = pairingCode?['code']?.toString().trim() ?? '';
+        if (actualCode.isNotEmpty) {
+          storedCode = actualCode;
+        }
 
         final factoryId = pairingCode?['factory_id']?.toString().trim() ?? '';
         if (factoryId.isNotEmpty) {
-          await _startJoinRequest(normalizedCode);
+          await _startJoinRequest(storedCode);
           return;
         }
       }
@@ -95,7 +101,7 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
           try {
             await Supabase.instance.client
                 .from('pairing_codes')
-                .update({'is_used': true}).eq('code', normalizedCode);
+                .update({'is_used': true}).eq('code', storedCode);
           } catch (updateError) {
             debugPrint('⚠️ pairing_codes update error: $updateError');
           }
@@ -244,21 +250,29 @@ class _GatekeeperScreenState extends State<GatekeeperScreen> {
   Future<void> _handleScannedValue(String raw) async {
     final value = raw.trim();
     if (value.isEmpty) return;
+    final normalizedValue =
+        value.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
 
     // 1) كود دخول/تفعيل: موجود في pairing_codes ككود صالح وليس طلب انضمام
     try {
+      if (normalizedValue.isEmpty) {
+        await _startJoinRequest(value);
+        return;
+      }
+
       final row = await Supabase.instance.client
           .from('pairing_codes')
-          .select('factory_id')
-          .eq('code', value)
+          .select('code, factory_id')
+          .ilike('code', normalizedValue)
           .maybeSingle();
 
       if (row != null &&
           !JoinRequestService.isJoinRequestPayload(
               row['factory_id']?.toString())) {
-        _codeController.text = value;
+        final actualCode = row['code']?.toString().trim() ?? value;
+        _codeController.text = actualCode;
         _codeController.selection =
-            TextSelection.collapsed(offset: value.length);
+            TextSelection.collapsed(offset: actualCode.length);
         await _validateCode();
         return;
       }

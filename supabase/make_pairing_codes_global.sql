@@ -29,20 +29,20 @@ AS $$
 DECLARE
     v_found boolean := false;
 BEGIN
-    p_code := trim(p_code);
+    p_code := upper(trim(p_code));
 
-    -- التحقق من وجود الكود وتطابقه وأنه غير مستخدم وصالح زمنياً
+    -- التحقق من وجود الكود وتطابقه (بدون حساسية لحالة الأحرف) وأنه غير مستخدم وصالح زمنياً
     IF EXISTS (
         SELECT 1 
         FROM public.pairing_codes
-        WHERE code = p_code
+        WHERE upper(trim(code)) = p_code
           AND (is_used IS FALSE OR is_used IS NULL)
           AND (expires_at IS NULL OR expires_at > (now() AT TIME ZONE 'utc'))
     ) THEN
         -- تحديث حالة الكود إلى مستخدم لمنع استخدامه مرة أخرى
         UPDATE public.pairing_codes
         SET is_used = true
-        WHERE code = p_code;
+        WHERE upper(trim(code)) = p_code;
         
         v_found := true;
     END IF;
@@ -67,7 +67,7 @@ AS $$
 BEGIN
     INSERT INTO public.pairing_codes (code, factory_id, is_used, expires_at)
     VALUES (
-        trim(new_code),
+        upper(trim(new_code)),
         NULL,
         false,
         (now() AT TIME ZONE 'utc' + interval '30 days')

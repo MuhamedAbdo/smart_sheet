@@ -134,7 +134,9 @@ class DesktopImagePicker extends StatelessWidget {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               InkWell(
-                                onTap: () => onReplaceImage(index),
+                                onTap: isProcessing
+                                    ? null
+                                    : () => onReplaceImage(index),
                                 child: Container(
                                   padding: const EdgeInsets.all(2),
                                   decoration: const BoxDecoration(
@@ -147,7 +149,9 @@ class DesktopImagePicker extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                               InkWell(
-                                onTap: () => onRemoveImage(index),
+                                onTap: isProcessing
+                                    ? null
+                                    : () => onRemoveImage(index),
                                 child: Container(
                                   padding: const EdgeInsets.all(2),
                                   decoration: const BoxDecoration(
@@ -174,10 +178,13 @@ class DesktopImagePicker extends StatelessWidget {
   }
 
   Widget _buildImage(dynamic image) {
+    const int thumbCacheSize = 240;
     if (image is File) {
       return Image.file(
         image,
         fit: BoxFit.cover,
+        cacheWidth: thumbCacheSize,
+        cacheHeight: thumbCacheSize,
         errorBuilder: (context, error, stackTrace) =>
             const Center(child: Icon(Icons.image_not_supported_outlined)),
       );
@@ -185,6 +192,8 @@ class DesktopImagePicker extends StatelessWidget {
       return CachedNetworkImage(
         imageUrl: image,
         fit: BoxFit.cover,
+        memCacheWidth: thumbCacheSize,
+        memCacheHeight: thumbCacheSize,
         placeholder: (context, url) => const Center(
           child: SizedBox(
             width: 24,
@@ -203,6 +212,8 @@ class DesktopImagePicker extends StatelessWidget {
         return Image.file(
           file,
           fit: BoxFit.cover,
+          cacheWidth: thumbCacheSize,
+          cacheHeight: thumbCacheSize,
           errorBuilder: (context, error, stackTrace) =>
               const Center(child: Icon(Icons.image_not_supported_outlined)),
         );

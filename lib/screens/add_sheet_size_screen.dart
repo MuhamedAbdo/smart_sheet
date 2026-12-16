@@ -379,6 +379,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
       // --- المنطق المطور للطلب (Hybrid Logic) ---
       dynamic committedKey;
+      final List<Map<String, dynamic>> cascadedItemUpdates = [];
       if (duplicateKey != null) {
         // 1. حالة الإستبدال: نحدث السجل الذي كان مكرراً بالبيانات الجديدة
         await _savedSheetSizesBox.put(duplicateKey, newRecord);
@@ -393,12 +394,14 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         // 2. الفحص الأولي قبل الحفظ
         if (widget.existingDataKey != null) {
           // وضع التعديل (Edit Mode)
-          if (productCode == _originalClientCode) {
-            // لم يتغير الكود: تحديث السجل الحالي مباشرة
+          // في وضع تعديل العميل يكون productCode هو كود العميل نفسه،
+          // لذا نحدّث السجل الحالي دائماً حتى لو تغيّر الكود ولا ننشئ سجلاً مكرراً.
+          if (widget.isClientOnlyMode || productCode == _originalClientCode) {
+            // لم يتغير الكود (أو نحن في وضع تعديل العميل): تحديث السجل الحالي مباشرة
             await _savedSheetSizesBox.put(widget.existingDataKey, newRecord);
             committedKey = widget.existingDataKey;
           } else {
-            // تغير الكود: نفحص هل الكود الجديد مكرر عند نفس العميل؟
+            // تغير كود الصنف: نفحص هل الكود الجديد مكرر عند نفس العميل؟
             final foundKey = _getDuplicateKey(clientName, productCode);
             if (foundKey != null) {
               // كود مكرر: نظهر ديالوج الاستبدال
@@ -410,7 +413,10 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
           }
         } else {
           // وضع الإضافة (Add Mode) - نفحص التكرار أولاً
-          final foundKey = _getDuplicateKey(clientName, productCode);
+          // كود العميل ليس كود صنف، لذا لا نقارنه بأكواد الأصناف في وضع العميل.
+          final foundKey = widget.isClientOnlyMode
+              ? null
+              : _getDuplicateKey(clientName, productCode);
           if (foundKey != null) {
             _showReplaceDialog(foundKey);
             return;
@@ -419,26 +425,29 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         }
       }
 
-      // ④ المرحلة 3: تحديث متتالي (Cascading Update) إذا تغير اسم العميل أو كوده
+      // ④ المرحلة 3: تحديث متتالي لاسم العميل في الأصناف عند تعديل بيانات العميل
       // يتم هذا فقط إذا كنا في وضع "تعديل بيانات العميل" (isClientOnlyMode)
       if (widget.isClientOnlyMode && _originalClientName != null) {
         final newName = clientName;
-        final newCode = productCode;
+        final bool clientNameChanged = newName != _originalClientName;
 
-        if (newName != _originalClientName || newCode != _originalClientCode) {
+        if (clientNameChanged) {
           final box = _savedSheetSizesBox;
           for (var i = 0; i < box.length; i++) {
             final key = box.keyAt(i);
             final record = box.getAt(i);
-            if (record is Map &&
-                (record['clientName']?.toString().trim() ?? '') ==
-                    _originalClientName) {
-              final updatedRecord = Map<String, dynamic>.from(record);
-              updatedRecord['clientName'] = newName;
-              // لا نحدث الكود هنا للحفاظ على استقلالية أكواد الأصناف كما طلب المستخدم
-
-              await box.put(key, updatedRecord);
+            if (record is! Map) continue;
+            if (record['isClientRecord'] == true) continue;
+            if ((record['clientName']?.toString().trim() ?? '') !=
+                _originalClientName) {
+              continue;
             }
+
+            final updatedRecord = Map<String, dynamic>.from(record);
+            updatedRecord['clientName'] = newName;
+            // لا نحدث الكود هنا للحفاظ على استقلالية أكواد الأصناف كما طلب المستخدم
+            await box.put(key, updatedRecord);
+            cascadedItemUpdates.add(updatedRecord);
           }
         }
       }
@@ -450,6 +459,16 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         ),
       );
 
+      // بعد الحفظ المحلي وتسجيل الصور: نضع السجل في طابور المزامنة السحابية أولاً
+      await SyncService.instance
+          .pushToQueue('customers', _buildCustomerPayload(newRecord));
+
+      // دفع سجلات الأصناف التي تغيّر اسم عميلها حتى لا تبقى بالاسم القديم سحابياً
+      for (final updatedItem in cascadedItemUpdates) {
+        await SyncService.instance
+            .pushToQueue('customers', _buildCustomerPayload(updatedItem));
+      }
+
       // اعتماد حذف الصور المعلّقة فقط بعد نجاح حفظ السجل وما بعده.
       // كل صورة تُعالَج باستقلالية حتى لا يمنع فشل واحدة معالجة البقية.
       if (_pendingImageDeletions.isNotEmpty) {
@@ -458,7 +477,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         for (final removedImage in pendingDeletions) {
           try {
             await _finalizeImageDeletion(removedImage);
-    } catch (error, stackTrace) {
+          } catch (error, stackTrace) {
             failedDeletions.add(removedImage);
             debugPrint(
               '[ImageSync] Could not finalize image deletion: $error\n$stackTrace',
@@ -472,10 +491,6 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       }
 
       if (mounted) {
-        // مزامنة سحابية عبر Queue (تعمل offline أيضاً)
-        SyncService.instance
-            .pushToQueue('customers', _buildCustomerPayload(newRecord));
-
         // تسجيل التعديل في سجل التعديلات (Edit History) عند تعديل صنف موجود (استثناء تام للصور)
         if (widget.existingData != null && !widget.isClientOnlyMode) {
           final originalMap = Map<String, dynamic>.from(widget.existingData!);
@@ -859,64 +874,116 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   }
 
   // دالة المرفقات: تدعم الكاميرا والاستوديو في الموبايل، و FilePicker في الديسكتوب
-  // نحتفظ بـ File المحلي للعرض الفوري في الـ UI — الرفع لـ Supabase يحدث استباقياً عند الضغط على حفظ
+  // يتم ضغط/تصغير الصور الملتقطة فوراً ثم نسخها للتخزين الدائم باسم فريد
+  // (حتى لا تفقد عند إغلاق التطبيق أو تنظيف الكاش، ولتفادي OOM أثناء الالتقاط أو الحفظ)
+  static const double _pickerMaxWidth = 1600;
+  static const double _pickerMaxHeight = 1600;
+  static const int _pickerImageQuality = 80;
+
+  Future<String?> _persistPickedImage(File pickedFile) async {
+    try {
+      if (!await pickedFile.exists()) return null;
+      return await saveImagePermanently(pickedFile);
+    } catch (e, stackTrace) {
+      debugPrint(
+        '⚠️ فشل نسخ الصورة الملتقطة إلى التخزين الدائم: $e\n$stackTrace',
+      );
+      return null;
+    }
+  }
+
   Future<void> _pickImages([ImageSource? source]) async {
+    if (_isProcessing) return;
     setState(() => _isProcessing = true);
     try {
-      if (!kIsWeb && Platform.isAndroid && source != null) {
+      final List<File> pickedFiles = [];
+
+      if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         final ImagePicker picker = ImagePicker();
         if (source == ImageSource.gallery) {
-          final List<XFile> images = await picker.pickMultiImage();
-          if (images.isNotEmpty) {
-            for (var img in images) {
-              setState(() => _capturedImages.add(File(img.path)));
-            }
+          final List<XFile> images = await picker.pickMultiImage(
+            maxWidth: _pickerMaxWidth,
+            maxHeight: _pickerMaxHeight,
+            imageQuality: _pickerImageQuality,
+          );
+          for (final img in images) {
+            pickedFiles.add(File(img.path));
+          }
+        } else if (source == ImageSource.camera) {
+          final XFile? image = await picker.pickImage(
+            source: ImageSource.camera,
+            maxWidth: _pickerMaxWidth,
+            maxHeight: _pickerMaxHeight,
+            imageQuality: _pickerImageQuality,
+          );
+          if (image != null) {
+            pickedFiles.add(File(image.path));
           }
         } else {
-          final XFile? image =
-              await picker.pickImage(source: ImageSource.camera);
-          if (image != null) {
-            setState(() => _capturedImages.add(File(image.path)));
+          final List<XFile> images = await picker.pickMultiImage(
+            maxWidth: _pickerMaxWidth,
+            maxHeight: _pickerMaxHeight,
+            imageQuality: _pickerImageQuality,
+          );
+          for (final img in images) {
+            pickedFiles.add(File(img.path));
           }
         }
       } else {
-        FilePickerResult? result = await FilePicker.platform.pickFiles(
+        final FilePickerResult? result = await FilePicker.platform.pickFiles(
           type: FileType.image,
           allowMultiple: true,
         );
 
         if (result != null) {
-          for (var file in result.files) {
+          for (final file in result.files) {
             if (file.path != null) {
-              // نضيف الملف مباشرةً للعرض الفوري — الرفع يحدث عند الحفظ
-              setState(() => _capturedImages.add(File(file.path!)));
+              pickedFiles.add(File(file.path!));
             }
           }
-          debugPrint(
-              '📂 تم اختيار ${result.files.length} صورة — سيتم رفعها عند الحفظ');
         }
       }
-    } catch (e) {
-      debugPrint("Error picking files: $e");
+
+      // نعالج الصور واحدة تلو الأخرى (نسخ متسلسل) وليس دفعة واحدة في الذاكرة
+      final List<File> persistedImages = [];
+      for (final pickedFile in pickedFiles) {
+        final permanentPath = await _persistPickedImage(pickedFile);
+        if (permanentPath != null) {
+          persistedImages.add(File(permanentPath));
+        }
+      }
+
+      if (persistedImages.isNotEmpty && mounted) {
+        setState(() => _capturedImages.addAll(persistedImages));
+        debugPrint(
+            '📂 تم إضافة ${persistedImages.length} صورة إلى التخزين الدائم — سيتم رفعها عند الحفظ');
+      }
+    } catch (e, stackTrace) {
+      debugPrint('Error picking files: $e\n$stackTrace');
     } finally {
       if (mounted) setState(() => _isProcessing = false);
     }
   }
 
   Future<void> _replaceImage(int index) async {
-    final ImageSource? source = await _showImageSourceDialog();
-    if (source == null) {
-      if (mounted) setState(() => _isProcessing = false);
-      return;
-    }
+    if (_isProcessing) return;
+    if (index < 0 || index >= _capturedImages.length) return;
 
-    setState(() => _isProcessing = true);
-    dynamic newImage;
+    final ImageSource? source = await _showImageSourceDialog();
+    if (source == null) return;
+
+    if (mounted) setState(() => _isProcessing = true);
     try {
+      File? pickedFile;
       if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
         final ImagePicker picker = ImagePicker();
-        final XFile? image = await picker.pickImage(source: source);
-        if (image != null) newImage = File(image.path);
+        final XFile? image = await picker.pickImage(
+          source: source,
+          maxWidth: _pickerMaxWidth,
+          maxHeight: _pickerMaxHeight,
+          imageQuality: _pickerImageQuality,
+        );
+        if (image != null) pickedFile = File(image.path);
       } else {
         // Desktop/Web: Use file picker (source is ignored, always gallery)
         final FilePickerResult? result = await FilePicker.platform.pickFiles(
@@ -926,20 +993,34 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         if (result != null &&
             result.files.isNotEmpty &&
             result.files.first.path != null) {
-          newImage = File(result.files.first.path!);
+          pickedFile = File(result.files.first.path!);
         }
       }
-    } catch (e) {
-      debugPrint("Error replacing image: $e");
-    }
-    if (newImage != null && mounted) {
+
+      if (pickedFile == null) return;
+
+      // ننسخ الصورة الجديدة للتخزين الدائم باسم فريد قبل تحديث القائمة
+      final permanentPath = await _persistPickedImage(pickedFile);
+      if (permanentPath == null || !mounted) return;
+
+      if (index >= _capturedImages.length) return;
       final oldImage = _capturedImages[index];
-      if (oldImage is String && oldImage.startsWith('http')) {
+      final isOldRemote = oldImage is String && oldImage.startsWith('http');
+      final isOldExistingLocal = oldImage is File &&
+          _existingImageReferencesByPath
+              .containsKey(localImagePathKey(oldImage.path));
+      if (isOldRemote || isOldExistingLocal) {
         _pendingImageDeletions.add(oldImage);
       }
-      setState(() => _capturedImages[index] = newImage);
-    } else if (mounted) {
-      setState(() => _isProcessing = false);
+
+      setState(() => _capturedImages[index] = File(permanentPath));
+      debugPrint(
+        '🔄 تم استبدال الصورة رقم $index بصورة جديدة: $permanentPath',
+      );
+    } catch (e, stackTrace) {
+      debugPrint('Error replacing image: $e\n$stackTrace');
+    } finally {
+      if (mounted) setState(() => _isProcessing = false);
     }
   }
 
@@ -1062,9 +1143,10 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   Widget build(BuildContext context) {
     final bool isEditingItem =
         widget.existingDataKey != null && !widget.isClientOnlyMode;
-    final bool isLockedMode =
-        (widget.clientName != null && widget.existingDataKey == null) ||
-            isEditingItem;
+    final bool isLockedMode = isEditingItem ||
+        (!widget.isClientOnlyMode &&
+            widget.clientName != null &&
+            widget.existingDataKey == null);
 
     return Scaffold(
       appBar: AppBar(

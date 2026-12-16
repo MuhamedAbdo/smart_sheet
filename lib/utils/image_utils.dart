@@ -18,7 +18,8 @@ Future<String> saveImagePermanently(File imageFile) async {
   final ext = p.extension(imageFile.path);
   final safeExt =
       ext.length <= 10 && RegExp(r'^\.[a-zA-Z0-9]+$').hasMatch(ext) ? ext : '';
-  final newFileName = 'img_${const Uuid().v4()}$safeExt';
+  final timestamp = DateTime.now().millisecondsSinceEpoch;
+  final newFileName = 'img_${timestamp}_${const Uuid().v4()}$safeExt';
   final newPath = p.join(imageDir.path, newFileName);
 
   final newFile = await imageFile.copy(newPath);

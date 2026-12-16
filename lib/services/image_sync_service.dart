@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
@@ -1345,6 +1346,57 @@ class ImageSyncService {
         return;
       }
 
+      // على المنصات المدعومة نستخدم الضغط الأصلي (Native) لتفادي تحميل
+      // الصورة الخام كاملة في ذاكرة Dart أثناء الحفظ (خطر OOM).
+      if (Platform.isAndroid) {
+        File? nativeStagingFile;
+        try {
+          await webpDirectory.create(recursive: true);
+          nativeStagingFile = File(
+            p.join(
+              webpDirectory.path,
+              '.${metadata.imageId}.${const Uuid().v4()}.tmp.webp',
+            ),
+          );
+          final compressed = await FlutterImageCompress.compressAndGetFile(
+            originalFile.absolute.path,
+            nativeStagingFile.path,
+            format: CompressFormat.webp,
+            minWidth: 1600,
+            minHeight: 1600,
+            quality: ImageSyncService.webpQuality,
+          );
+          final compressedFile =
+              compressed == null ? null : File(compressed.path);
+          if (compressedFile != null) nativeStagingFile = compressedFile;
+          if (compressedFile != null &&
+              await compressedFile.exists() &&
+              await _isValidWebpFile(compressedFile)) {
+            if (await finalFile.exists()) {
+              await finalFile.delete();
+            }
+            final completedFile = await compressedFile.rename(finalFile.path);
+            await _persistLocalWebpPath(
+              metadata.imageId,
+              completedFile.path,
+              leaseToken: leaseToken,
+            );
+            return;
+          }
+        } catch (error, stackTrace) {
+          debugPrint(
+            '[ImageSync] Native WebP conversion failed for ${metadata.imageId}; '
+            'falling back to Dart encoder: $error\n$stackTrace',
+          );
+        } finally {
+          if (nativeStagingFile != null && await nativeStagingFile.exists()) {
+            try {
+              await nativeStagingFile.delete();
+            } catch (_) {}
+          }
+        }
+      }
+
       final originalBytes = await originalFile.readAsBytes();
       final webpBytes = await compute<Uint8List, Uint8List>(
         _encodeWebp,
@@ -1565,9 +1617,19 @@ class ImageSyncService {
 }
 
 Uint8List _encodeWebp(Uint8List originalBytes) {
-  final decoded = img.decodeImage(originalBytes);
+  var decoded = img.decodeImage(originalBytes);
   if (decoded == null) {
     throw const FormatException('Original image could not be decoded');
+  }
+  const int maxDimension = 1600;
+  if (decoded.width > maxDimension || decoded.height > maxDimension) {
+    final bool isLandscape = decoded.width >= decoded.height;
+    decoded = img.copyResize(
+      decoded,
+      width: isLandscape ? maxDimension : null,
+      height: isLandscape ? null : maxDimension,
+      interpolation: img.Interpolation.average,
+    );
   }
   return img.encodeWebP(
     decoded,
