@@ -10,6 +10,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:smart_sheet/screens/manual_job_order_dialog.dart';
 import 'package:smart_sheet/screens/select_client_dialog.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 
@@ -68,16 +69,18 @@ class _IssuedWorkOrdersScreenState extends State<IssuedWorkOrdersScreen> {
   }
 
   void _applyFilter() {
-    final q = _searchCtrl.text.trim().toLowerCase();
+    final q = _searchCtrl.text.trim();
     setState(() {
       if (q.isEmpty) {
         _filtered = _orders;
       } else {
         _filtered = _orders.where((e) {
           final d = e.value;
-          return d.customerName.toLowerCase().contains(q) ||
-              d.orderNumber.toLowerCase().contains(q) ||
-              d.jobNumber.toLowerCase().contains(q);
+          return smartSearchMatchAny(q, [
+            d.customerName,
+            d.orderNumber,
+            d.jobNumber,
+          ]);
         }).toList();
       }
     });

@@ -9,6 +9,7 @@ import 'package:smart_sheet/widgets/active_sessions_dashboard.dart';
 import 'package:smart_sheet/models/live_session.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/utils/archive_rbac_logic.dart';
 import 'package:smart_sheet/utils/auth_helper.dart';
@@ -104,20 +105,20 @@ class _StapleProductionReportsScreenState
           .toList();
     }
 
-    // 2. تصفية بالبحث
+    // 2. تصفية بالبحث (البحث الذكي المدعوم للعربية)
     if (query.isNotEmpty) {
-      final q = query.toLowerCase();
       entries = entries.where((e) {
         final r = e.value;
-        return (r['customer_name']?.toString().toLowerCase().contains(q) ??
-                false) ||
-            (r['clientName']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['item_name']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['productName']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['item_code']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['itemCode']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['work_order']?.toString().toLowerCase().contains(q) ?? false) ||
-            (r['orderNumber']?.toString().toLowerCase().contains(q) ?? false);
+        return smartSearchMatchAny(query, [
+          r['customer_name']?.toString() ?? '',
+          r['clientName']?.toString() ?? '',
+          r['item_name']?.toString() ?? '',
+          r['productName']?.toString() ?? '',
+          r['item_code']?.toString() ?? '',
+          r['itemCode']?.toString() ?? '',
+          r['work_order']?.toString() ?? '',
+          r['orderNumber']?.toString() ?? '',
+        ]);
       }).toList();
     }
 

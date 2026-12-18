@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'dart:io';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/screens/client_items_screen.dart';
 import 'package:smart_sheet/models/die_cutting_form.dart';
 import 'package:smart_sheet/controllers/item_history_controller.dart';
@@ -30,6 +31,7 @@ import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
 import 'package:smart_sheet/utils/edited_image_selection.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class AddSheetSizeScreen extends StatefulWidget {
   final Map? existingData;
@@ -123,40 +125,21 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
-  // دالة لتوحيد النصوص والأرقام العربية/الإنجليزية لتجنب التكرار
-  String _normalizeString(String input) {
-    if (input.isEmpty) return "";
-    String normalized = input.trim().toLowerCase();
-
-    // توحيد الحروف العربية (أ إ آ -> ا)، (ة -> ه)، (ى -> ي)
-    normalized = normalized.replaceAll(RegExp(r'[أإآ]'), 'ا');
-    normalized = normalized.replaceAll('ة', 'ه');
-    normalized = normalized.replaceAll('ى', 'ي');
-
-    // تحويل الأرقام العربية إلى إنجليزية
-    const arabicNumbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    for (int i = 0; i < arabicNumbers.length; i++) {
-      normalized = normalized.replaceAll(arabicNumbers[i], i.toString());
-    }
-
-    return normalized;
-  }
-
   // دالة للبحث عن مفتاح السجل المكرر (نفس العميل + نفس الكود)
   dynamic _getDuplicateKey(String clientName, String productCode) {
     if (clientName.trim().isEmpty) return null;
 
-    final String newClient = _normalizeString(clientName);
-    final String newCode = _normalizeString(productCode);
+    final String newClient = normalizeArabicSearch(clientName);
+    final String newCode = normalizeArabicSearch(productCode);
 
     for (var i = 0; i < _savedSheetSizesBox.length; i++) {
       final key = _savedSheetSizesBox.keyAt(i);
       final record = _savedSheetSizesBox.getAt(i);
       if (record is Map) {
         final existingClient =
-            _normalizeString((record['clientName'] ?? '').toString());
+            normalizeArabicSearch((record['clientName'] ?? '').toString());
         final existingCode =
-            _normalizeString((record['productCode'] ?? '').toString());
+            normalizeArabicSearch((record['productCode'] ?? '').toString());
 
         // سجل العميل الأساسي يستخدم حقل productCode لتخزين كود العميل، لذا يجب تجاهله عند البحث عن تكرار كود الصنف
         final isClientRecord = record['isClientRecord'] == true;
@@ -201,14 +184,14 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
       // ② التحقق من تكرار اسم العميل (في وضع الإضافة فقط)
       if (widget.existingDataKey == null && widget.clientName == null) {
-        final String newClientNormalized = _normalizeString(clientName);
+        final String newClientNormalized = normalizeArabicSearch(clientName);
         bool clientAlreadyExists = false;
 
         for (var i = 0; i < _savedSheetSizesBox.length; i++) {
           final record = _savedSheetSizesBox.getAt(i);
           if (record is Map) {
             final existingClient =
-                _normalizeString((record['clientName'] ?? '').toString());
+                normalizeArabicSearch((record['clientName'] ?? '').toString());
             if (existingClient == newClientNormalized) {
               clientAlreadyExists = true;
               break;
@@ -271,10 +254,10 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
         'form_number':
             _processType == 'تكسير' ? formNumberController.text.trim() : null,
         'numberOfBoxes': _processType == 'تكسير'
-            ? double.tryParse(numberOfBoxesController.text.trim())
+            ? safeDouble(numberOfBoxesController.text.trim())
             : null,
         'number_of_boxes': _processType == 'تكسير'
-            ? double.tryParse(numberOfBoxesController.text.trim())
+            ? safeDouble(numberOfBoxesController.text.trim())
             : null,
       };
 
@@ -324,18 +307,15 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
             }
           }
 
-          final double currentLength =
-              double.tryParse(lengthController.text.trim()) ?? 0;
-          final double currentWidth =
-              double.tryParse(widthController.text.trim()) ?? 0;
-          final double currentHeight =
-              double.tryParse(heightController.text.trim()) ?? 0;
+          final double currentLength = safeDouble(lengthController.text.trim());
+          final double currentWidth = safeDouble(widthController.text.trim());
+          final double currentHeight = safeDouble(heightController.text.trim());
           final double currentSheetLength =
-              double.tryParse(sheetLengthManualController.text.trim()) ?? 0;
+              safeDouble(sheetLengthManualController.text.trim());
           final double currentSheetWidth =
-              double.tryParse(sheetWidthManualController.text.trim()) ?? 0;
+              safeDouble(sheetWidthManualController.text.trim());
           final double currentBoxes =
-              double.tryParse(numberOfBoxesController.text.trim()) ?? 0;
+              safeDouble(numberOfBoxesController.text.trim());
 
           if (existingForm == null) {
             // لم يكن موجوداً: قم بإنشاء كائن جديد
@@ -1063,9 +1043,9 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
   // ignore: unused_element — محجوب مؤقتاً مع واجهة العميل المبسطة
   void _calculateSheet() {
     if (_processType != "تفصيل" || isAddingClientOnly) return;
-    double L = double.tryParse(lengthController.text) ?? 0.0;
-    double W = double.tryParse(widthController.text) ?? 0.0;
-    double H = double.tryParse(heightController.text) ?? 0.0;
+    double L = safeDouble(lengthController.text);
+    double W = safeDouble(widthController.text);
+    double H = safeDouble(heightController.text);
     double sL = 0.0;
     double sW = 0.0;
 
@@ -1405,7 +1385,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                         ),
                         onChanged: (val) {
                           setStateSB(() {
-                            searchQuery = val.toLowerCase();
+                            searchQuery = val;
                           });
                         },
                       ),
@@ -1420,9 +1400,8 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                               itemBuilder: (context, index) {
                                 final form = forms[index];
                                 if (searchQuery.isNotEmpty &&
-                                    !form.formNumber
-                                        .toLowerCase()
-                                        .contains(searchQuery)) {
+                                    !smartSearchMatch(
+                                        searchQuery, form.formNumber)) {
                                   return const SizedBox.shrink();
                                 }
                                 return ListTile(

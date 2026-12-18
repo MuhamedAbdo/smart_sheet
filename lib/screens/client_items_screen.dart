@@ -16,6 +16,7 @@ import 'package:smart_sheet/widgets/saved_size_card.dart';
 import 'package:smart_sheet/widgets/saved_size_search_bar.dart';
 import 'package:smart_sheet/widgets/production_report_form.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/image_sync_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
@@ -157,7 +158,7 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
   List<MapEntry<dynamic, Map<String, dynamic>>> _buildFilteredEntries(
       List<MapEntry<dynamic, Map<String, dynamic>>> allClientRecords,
       {bool ignoreSearch = false}) {
-    final query = ignoreSearch ? '' : _normalizeString(searchQuery);
+    final query = ignoreSearch ? '' : normalizeArabicSearch(searchQuery);
     final rawItemEntries = allClientRecords.where((e) {
       return e.value['isClientRecord'] != true;
     }).toList();
@@ -177,9 +178,9 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
     final filteredEntries = itemEntries.where((e) {
       if (query.isEmpty) return true;
       final String pName =
-          _normalizeString((e.value['productName'] ?? '').toString());
+          normalizeArabicSearch((e.value['productName'] ?? '').toString());
       final String pCode =
-          _normalizeString((e.value['productCode'] ?? '').toString());
+          normalizeArabicSearch((e.value['productCode'] ?? '').toString());
       return pName.contains(query) || pCode == query;
     }).toList();
 
@@ -213,9 +214,9 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
     if (targetIndex == -1 &&
         targetProduct != null &&
         targetProduct.isNotEmpty) {
-      final normTarget = _normalizeString(targetProduct);
+      final normTarget = normalizeArabicSearch(targetProduct);
       targetIndex = filtered.indexWhere((e) =>
-          _normalizeString(e.value['productName']?.toString() ?? '') ==
+          normalizeArabicSearch(e.value['productName']?.toString() ?? '') ==
           normTarget);
     }
 
@@ -677,19 +678,6 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
         },
       );
     }
-  }
-
-  String _normalizeString(String input) {
-    if (input.isEmpty) return "";
-    String normalized = input.trim().toLowerCase();
-    normalized = normalized.replaceAll(RegExp(r'[أإآ]'), 'ا');
-    normalized = normalized.replaceAll('ة', 'ه');
-    normalized = normalized.replaceAll('ى', 'ي');
-    const arabicNumbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    for (int i = 0; i < arabicNumbers.length; i++) {
-      normalized = normalized.replaceAll(arabicNumbers[i], i.toString());
-    }
-    return normalized;
   }
 
   // ─── بناء البيانات الأولية المشتركة من بطاقة الصنف ──────────────────────────

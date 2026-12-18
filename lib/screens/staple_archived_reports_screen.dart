@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/staple_production_report.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/screens/archive_detail_screen.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/utils/archive_rbac_logic.dart';
@@ -206,19 +207,6 @@ class _StapleArchivedReportsScreenState
     );
   }
 
-  String _normalizeString(String input) {
-    if (input.isEmpty) return "";
-    String normalized = input.trim().toLowerCase();
-    normalized = normalized.replaceAll(RegExp(r'[أإآ]'), 'ا');
-    normalized = normalized.replaceAll('ة', 'ه');
-    normalized = normalized.replaceAll('ى', 'ي');
-    const arabicNumbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    for (int i = 0; i < arabicNumbers.length; i++) {
-      normalized = normalized.replaceAll(arabicNumbers[i], i.toString());
-    }
-    return normalized;
-  }
-
   // ✅ توحيد صيغة التاريخ وتجاهل الوقت (YYYY-MM-DD)
   String _normalizeDateOnly(String? dateStr) {
     if (dateStr == null || dateStr.isEmpty || dateStr == "---") return "";
@@ -232,7 +220,7 @@ class _StapleArchivedReportsScreenState
   }
 
   List<MapEntry<dynamic, dynamic>> _getFilteredEntries(Box box) {
-    final query = _normalizeString(_searchQuery);
+    final query = normalizeArabicSearch(_searchQuery);
     var entries = box.toMap().entries.toList();
 
     // 1. الفلترة باسم العميل أو كود الصنف
@@ -240,18 +228,18 @@ class _StapleArchivedReportsScreenState
       entries = entries.where((e) {
         final data = e.value as Map;
         final report = data['data'] ?? data;
-        final clientName = _normalizeString(report['clientName']?.toString() ??
+        final clientName = normalizeArabicSearch(report['clientName']?.toString() ??
             report['client_name']?.toString() ??
             report['customerName']?.toString() ??
             report['customer_name']?.toString() ??
             '');
-        final productCode = _normalizeString(
+        final productCode = normalizeArabicSearch(
             report['productCode']?.toString() ??
                 report['product_code']?.toString() ??
                 report['itemCode']?.toString() ??
                 report['item_code']?.toString() ??
                 '');
-        final productName = _normalizeString(report['product']?.toString() ??
+        final productName = normalizeArabicSearch(report['product']?.toString() ??
             report['itemName']?.toString() ??
             report['item_name']?.toString() ??
             '');

@@ -1,7 +1,7 @@
 // lib/src/widgets/sheet_size/sheet_size_form.dart
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class SheetSizeForm extends StatelessWidget {
   // --- بيانات العميل (مشتركة) ---
@@ -293,8 +293,11 @@ class SheetSizeForm extends StatelessWidget {
         keyboardType: maxLines > 1
             ? TextInputType.multiline
             : (type ?? TextInputType.text),
-        inputFormatters: (type == TextInputType.number && maxLines == 1)
-            ? [FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*'))]
+        inputFormatters: (type == TextInputType.number ||
+                    type ==
+                        const TextInputType.numberWithOptions(decimal: true)) &&
+                maxLines == 1
+            ? const [SingleDecimalFormatter()]
             : null,
       ),
     );

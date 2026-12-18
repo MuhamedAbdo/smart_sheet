@@ -87,3 +87,5 @@ auth_keys.json
 # لتجنب رفع ملفات قاعدة البيانات المحلية الخاصة بجهازك
 *.hive
 *.lock
+# Widget Preview related
+.widget_preview/

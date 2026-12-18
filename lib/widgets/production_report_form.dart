@@ -1,11 +1,13 @@
 // lib/widgets/production_report_form.dart
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/flexo_machine.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/utils/worker_utils.dart';
 import 'package:smart_sheet/models/day_schedule.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class ColorField {
   final TextEditingController colorController;
@@ -242,7 +244,7 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
     setState(() => _isSaving = true);
 
     try {
-      final wVal = double.tryParse(weightController.text.trim()) ?? 0.0;
+      final wVal = safeDouble(weightController.text.trim());
       final layersVal = paperLayerControllers
           .map((c) => c.text.trim())
           .where((t) => t.isNotEmpty)
@@ -270,8 +272,7 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
               : colors
                   .map((c) => {
                         'color': c.colorController.text.trim(),
-                        'quantity':
-                            double.tryParse(c.quantityController.text) ?? 0.0,
+                        'quantity': safeDouble(c.quantityController.text),
                       })
                   .toList(),
         'quantity': int.tryParse(quantityController.text) ?? 0,
@@ -483,18 +484,32 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
                               Expanded(
                                   child: _buildTextField(
                                       lengthController, "📏 طول",
-                                      keyboardType: TextInputType.number)),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                              decimal: true),
+                                      inputFormatters: const [
+                                    SingleDecimalFormatter()
+                                  ])),
                               const SizedBox(width: 4),
                               Expanded(
                                   child: _buildTextField(
                                       widthController, "📏 عرض",
-                                      keyboardType: TextInputType.number)),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                              decimal: true),
+                                      inputFormatters: const [
+                                    SingleDecimalFormatter()
+                                  ])),
                               if (!isSheet) ...[
                                 const SizedBox(width: 4),
                                 Expanded(
                                     child: _buildTextField(
                                         heightController, "📏 ارتفاع",
-                                        keyboardType: TextInputType.number)),
+                                        keyboardType: const TextInputType
+                                            .numberWithOptions(decimal: true),
+                                        inputFormatters: const [
+                                      SingleDecimalFormatter()
+                                    ])),
                               ],
                             ],
                           ),
@@ -515,6 +530,9 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                         decimal: true),
+                                inputFormatters: const [
+                                  SingleDecimalFormatter()
+                                ],
                                 isRequired: false,
                               ),
                               const SizedBox(height: 8),
@@ -791,7 +809,9 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
                   const SizedBox(width: 4),
                   Expanded(
                       child: _buildTextField(c.quantityController, "الكمية",
-                          keyboardType: TextInputType.number)),
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          inputFormatters: const [SingleDecimalFormatter()])),
                   IconButton(
                       icon: const Icon(Icons.delete, color: Colors.red),
                       onPressed: () => setState(() => colors.remove(c))),
@@ -1131,9 +1151,19 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
     int maxLines = 1,
     bool isRequired = true,
     IconData? icon,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
+
+    // إضافة SingleDecimalFormatter تلقائياً لحقول الأرقام العشرية
+    final effectiveFormatters = inputFormatters ??
+        (keyboardType == const TextInputType.numberWithOptions(decimal: true) ||
+                keyboardType ==
+                    const TextInputType.numberWithOptions(
+                        decimal: false, signed: false)
+            ? const [SingleDecimalFormatter()]
+            : null);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 8.0),
@@ -1143,6 +1173,7 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
         onTap: onTap,
         keyboardType: keyboardType,
         maxLines: maxLines,
+        inputFormatters: effectiveFormatters,
         style: TextStyle(
             color: isDark ? Colors.white : Colors.black87, fontSize: 14),
         decoration: InputDecoration(

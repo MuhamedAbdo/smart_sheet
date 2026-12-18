@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/day_schedule.dart';
 import 'package:smart_sheet/models/flexo_machine.dart';
@@ -6,6 +7,7 @@ import 'package:smart_sheet/utils/worker_utils.dart';
 import 'package:smart_sheet/models/staple_production_report.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 import 'package:uuid/uuid.dart';
 
 class AddStapleProductionReportScreen extends StatefulWidget {
@@ -528,6 +530,7 @@ class _AddStapleProductionReportScreenState
     int maxLines = 1,
     bool readOnly = false,
     VoidCallback? onTap,
+    List<TextInputFormatter>? inputFormatters,
   }) {
     final theme = Theme.of(context);
     final isDark = theme.brightness == Brightness.dark;
@@ -541,6 +544,7 @@ class _AddStapleProductionReportScreenState
             : TextInputType.text,
         maxLines: maxLines,
         readOnly: readOnly,
+        inputFormatters: inputFormatters,
         onTap: onTap,
         style: TextStyle(
             color: isDark ? Colors.white : Colors.black87, fontSize: 14),
@@ -929,24 +933,36 @@ class _AddStapleProductionReportScreenState
                       children: [
                         Expanded(
                             child: _buildTextField(_lengthController, "📏 طول",
-                                isNumber: true)),
+                                isNumber: true,
+                                inputFormatters: const [
+                              SingleDecimalFormatter()
+                            ])),
                         const SizedBox(width: 4),
                         Expanded(
                             child: _buildTextField(_widthController, "📏 عرض",
-                                isNumber: true)),
+                                isNumber: true,
+                                inputFormatters: const [
+                              SingleDecimalFormatter()
+                            ])),
                         const SizedBox(width: 4),
                         Expanded(
                             child: _buildTextField(
                                 _heightController, "📏 ارتفاع",
-                                isNumber: true)),
+                                isNumber: true,
+                                inputFormatters: const [
+                              SingleDecimalFormatter()
+                            ])),
                       ],
                     ),
                     _buildTextField(_productionController, "🔢 عدد الشيتات",
-                        isNumber: true, icon: Icons.check_circle_outline),
+                        isNumber: true,
+                        icon: Icons.check_circle_outline,
+                        inputFormatters: const [SingleDecimalFormatter()]),
                     _buildTextField(_wasteController, "📉 الهالك",
                         isNumber: true,
                         isRequired: false,
-                        icon: Icons.delete_outline),
+                        icon: Icons.delete_outline,
+                        inputFormatters: const [SingleDecimalFormatter()]),
                     Row(
                       children: [
                         Expanded(
@@ -973,7 +989,8 @@ class _AddStapleProductionReportScreenState
                         _totalDowntimeController, "⏳ إجمالي دقائق التعطل",
                         icon: Icons.timer_off,
                         isNumber: true,
-                        isRequired: false),
+                        isRequired: false,
+                        inputFormatters: const [SingleDecimalFormatter()]),
                     _buildTextField(_notesController, "📝 ملاحظات (اختياري)",
                         icon: Icons.notes, isRequired: false, maxLines: 3),
                     const SizedBox(height: 24),

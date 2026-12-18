@@ -10,6 +10,7 @@ import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/models/worker_action_model.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
 
 class LinkedAccountsScreen extends StatefulWidget {
@@ -947,9 +948,8 @@ class _LinkedAccountsScreenState extends State<LinkedAccountsScreen> {
                         filteredWorkers = List.from(workers);
                       } else {
                         filteredWorkers = workers
-                            .where((w) => (w['name']?.toString() ?? '')
-                                .toLowerCase()
-                                .contains(value.toLowerCase()))
+                            .where((w) => smartSearchMatch(
+                                value, w['name']?.toString() ?? ''))
                             .toList();
                       }
                     });

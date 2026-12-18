@@ -5,6 +5,7 @@ import 'package:smart_sheet/screens/client_items_screen.dart';
 import 'package:smart_sheet/screens/add_sheet_size_screen.dart';
 import 'package:smart_sheet/widgets/saved_size_search_bar.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/image_sync_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
@@ -376,7 +377,7 @@ class _SavedSizesScreenState extends State<SavedSizesScreen> {
   List<String> _getUniqueClients(Box box) {
     final Map<String, DateTime> clientMap = {};
     final Map<String, String> clientCodeMap = {}; // تخزين كود لكل عميل للبحث
-    final String query = _normalizeString(searchQuery);
+    final String query = normalizeArabicSearch(searchQuery);
 
     for (var i = 0; i < box.length; i++) {
       final record = box.getAt(i);
@@ -403,8 +404,8 @@ class _SavedSizesScreenState extends State<SavedSizesScreen> {
     // تصفية بحسب البحث (بالاسم أو بالكود)
     List<String> names = clientMap.keys.where((name) {
       if (query.isEmpty) return true;
-      final String normalizedName = _normalizeString(name);
-      final String normalizedCode = _normalizeString(clientCodeMap[name] ?? "");
+      final String normalizedName = normalizeArabicSearch(name);
+      final String normalizedCode = normalizeArabicSearch(clientCodeMap[name] ?? "");
       return normalizedName.contains(query) || normalizedCode.contains(query);
     }).toList();
 
@@ -416,19 +417,6 @@ class _SavedSizesScreenState extends State<SavedSizesScreen> {
     }
 
     return names;
-  }
-
-  String _normalizeString(String input) {
-    if (input.isEmpty) return "";
-    String normalized = input.trim().toLowerCase();
-    normalized = normalized.replaceAll(RegExp(r'[أإآ]'), 'ا');
-    normalized = normalized.replaceAll('ة', 'ه');
-    normalized = normalized.replaceAll('ى', 'ي');
-    const arabicNumbers = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩'];
-    for (int i = 0; i < arabicNumbers.length; i++) {
-      normalized = normalized.replaceAll(arabicNumbers[i], i.toString());
-    }
-    return normalized;
   }
 }
 

@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/models/finished_product_model.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/utils/cache_helper.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class FinishedProductScreen extends StatefulWidget {
   const FinishedProductScreen({super.key});
@@ -126,21 +128,27 @@ class _FinishedProductScreenState extends State<FinishedProductScreen> {
                             controller: lengthController,
                             decoration:
                                 const InputDecoration(labelText: "الطول"),
-                            keyboardType: TextInputType.number)),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            inputFormatters: const [SingleDecimalFormatter()])),
                     const SizedBox(width: 8),
                     Expanded(
                         child: TextFormField(
                             controller: widthController,
                             decoration:
                                 const InputDecoration(labelText: "العرض"),
-                            keyboardType: TextInputType.number)),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            inputFormatters: const [SingleDecimalFormatter()])),
                     const SizedBox(width: 8),
                     Expanded(
                         child: TextFormField(
                             controller: heightController,
                             decoration:
                                 const InputDecoration(labelText: "الارتفاع"),
-                            keyboardType: TextInputType.number)),
+                            keyboardType: const TextInputType.numberWithOptions(
+                                decimal: true),
+                            inputFormatters: const [SingleDecimalFormatter()])),
                   ],
                 ),
                 TextFormField(
@@ -175,9 +183,9 @@ class _FinishedProductScreenState extends State<FinishedProductScreen> {
                             productName: productNameController.text,
                             operationOrder: operationOrderController.text,
                             productCode: productCodeController.text,
-                            length: double.tryParse(lengthController.text),
-                            width: double.tryParse(widthController.text),
-                            height: double.tryParse(heightController.text),
+                            length: safeDouble(lengthController.text),
+                            width: safeDouble(widthController.text),
+                            height: safeDouble(heightController.text),
                             count: int.tryParse(countController.text),
                             technician: technicianController.text,
                             notes: notesController.text,
@@ -235,12 +243,13 @@ class _FinishedProductScreenState extends State<FinishedProductScreen> {
       Box<FinishedProduct> box) {
     var entries = box.toMap().entries.toList();
     if (_searchQuery.isNotEmpty) {
-      final q = _searchQuery.toLowerCase();
       entries = entries.where((e) {
         final p = e.value;
-        return (p.clientName?.toLowerCase().contains(q) ?? false) ||
-            (p.productName?.toLowerCase().contains(q) ?? false) ||
-            (p.operationOrder?.toLowerCase().contains(q) ?? false);
+        return smartSearchMatchAny(_searchQuery, [
+          p.clientName ?? '',
+          p.productName ?? '',
+          p.operationOrder ?? '',
+        ]);
       }).toList();
     }
     entries.sort((a, b) =>

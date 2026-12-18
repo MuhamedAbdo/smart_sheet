@@ -5,6 +5,7 @@ import 'package:smart_sheet/models/flexo_production_report.dart';
 import 'package:smart_sheet/models/die_cutting_production_report.dart';
 import 'package:smart_sheet/utils/pdf_export_helper.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:file_picker/file_picker.dart';
 import 'dart:typed_data';
 import 'package:smart_sheet/models/day_schedule.dart';
@@ -69,17 +70,6 @@ class _FlexoReportDrawerState extends State<FlexoReportDrawer> {
     } catch (e) {
       debugPrint("Error loading shifts: $e");
     }
-  }
-
-  String _normalizeString(String input) {
-    return input
-        .replaceAll('أ', 'ا')
-        .replaceAll('إ', 'ا')
-        .replaceAll('آ', 'ا')
-        .replaceAll('ة', 'ه')
-        .replaceAll('ى', 'ي')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
   }
 
   @override
@@ -243,8 +233,8 @@ class _FlexoReportDrawerState extends State<FlexoReportDrawer> {
 
       final newRecords = box.values
           .where((r) =>
-              _normalizeString(r.machineName) ==
-                  _normalizeString(machineName) &&
+              normalizeArabicSearch(r.machineName) ==
+                  normalizeArabicSearch(machineName) &&
               filterByShift(r))
           .map((e) {
         final json = e.toJson();
@@ -260,8 +250,8 @@ class _FlexoReportDrawerState extends State<FlexoReportDrawer> {
       final oldRecords = oldBox.values
           .where((r) =>
               (r.department == 'crushing' || r.department == 'die_cutting') &&
-              _normalizeString(r.machineName ?? '') ==
-                  _normalizeString(machineName) &&
+              normalizeArabicSearch(r.machineName ?? '') ==
+                  normalizeArabicSearch(machineName) &&
               filterByShift(r))
           .map((e) => e.toJson())
           .toList();
@@ -286,7 +276,7 @@ class _FlexoReportDrawerState extends State<FlexoReportDrawer> {
                 return false;
               }
             }
-            return _normalizeString(m) == _normalizeString(machineName) &&
+            return normalizeArabicSearch(m) == normalizeArabicSearch(machineName) &&
                 filterByShift(r);
           })
           .map((e) => e.toJson())

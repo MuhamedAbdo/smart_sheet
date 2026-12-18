@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class SheetCountScreen extends StatefulWidget {
   const SheetCountScreen({super.key});
@@ -125,7 +126,9 @@ class _SheetCountScreenState extends State<SheetCountScreen> {
                           fillColor: fillColor,
                           prefixIcon: const Icon(Icons.straighten),
                         ),
-                        keyboardType: TextInputType.number,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: const [SingleDecimalFormatter()],
                       ),
                       const SizedBox(height: 12),
                       TextField(
@@ -151,7 +154,9 @@ class _SheetCountScreenState extends State<SheetCountScreen> {
                           fillColor: fillColor,
                           prefixIcon: const Icon(Icons.straighten),
                         ),
-                        keyboardType: TextInputType.number,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        inputFormatters: const [SingleDecimalFormatter()],
                       ),
                       const SizedBox(height: 20),
                       SizedBox(

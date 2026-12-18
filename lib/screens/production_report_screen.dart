@@ -11,6 +11,7 @@ import 'package:smart_sheet/models/flexo_production_report.dart';
 import 'package:smart_sheet/models/die_cutting_production_report.dart';
 import 'package:smart_sheet/widgets/active_sessions_dashboard.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/widgets/app_drawer.dart';
 import 'package:smart_sheet/widgets/flexo_report_drawer.dart';
 import 'package:smart_sheet/services/sync_service.dart';
@@ -1917,10 +1918,11 @@ class _FlexoProductionReportScreenState
               (targetDept == 'crushing' || targetDept == 'die_cutting');
       if (dept != targetDept && !isDieCuttingGroup) return false;
 
-      final q = query.toLowerCase();
-      return (r['clientName']?.toString() ?? '').toLowerCase().contains(q) ||
-          (r['product']?.toString() ?? '').toLowerCase().contains(q) ||
-          (r['productCode']?.toString() ?? '').toLowerCase().contains(q);
+      return smartSearchMatchAny(query, [
+        r['clientName']?.toString() ?? '',
+        r['product']?.toString() ?? '',
+        r['productCode']?.toString() ?? '',
+      ]);
     }).toList();
 
     entries.sort((a, b) {

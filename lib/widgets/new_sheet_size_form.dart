@@ -1,7 +1,7 @@
 // lib/src/widgets/sheet_size/new_sheet_size_form.dart
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class NewSheetSizeForm extends StatefulWidget {
   final Map<String, dynamic>? existingData;
@@ -74,9 +74,9 @@ class _NewSheetSizeFormState extends State<NewSheetSizeForm> {
   }
 
   void _calculateSheet() {
-    double length = double.tryParse(lengthController.text) ?? 0.0;
-    double width = double.tryParse(widthController.text) ?? 0.0;
-    double height = double.tryParse(heightController.text) ?? 0.0;
+    double length = safeDouble(lengthController.text);
+    double width = safeDouble(widthController.text);
+    double height = safeDouble(heightController.text);
     double sheetLength = 0.0;
     double sheetWidth = 0.0;
 
@@ -293,10 +293,8 @@ class _NewSheetSizeFormState extends State<NewSheetSizeForm> {
         labelStyle: const TextStyle(fontSize: 13),
         border: const OutlineInputBorder(),
       ),
-      keyboardType: TextInputType.number,
-      inputFormatters: [
-        FilteringTextInputFormatter.allow(RegExp(r'^\d*\.?\d*')),
-      ],
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      inputFormatters: const [SingleDecimalFormatter()],
     );
   }
 

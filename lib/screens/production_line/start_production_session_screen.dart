@@ -12,6 +12,7 @@ import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/supabase_manager.dart';
 import 'package:smart_sheet/services/server_time_service.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/utils/device_manager.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 
@@ -676,7 +677,7 @@ class _StartProductionSessionScreenState
       optionsBuilder: (TextEditingValue value) {
         if (value.text.isEmpty) return workersList;
         return workersList.where(
-          (option) => option.toLowerCase().contains(value.text.toLowerCase()),
+          (option) => smartSearchMatch(value.text, option),
         );
       },
       onSelected: (selection) {

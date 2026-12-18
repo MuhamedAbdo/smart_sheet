@@ -5,6 +5,7 @@ import 'package:smart_sheet/models/staple_production_report.dart';
 import 'package:smart_sheet/models/day_schedule.dart';
 import 'package:smart_sheet/utils/pdf_export_helper.dart';
 import 'package:smart_sheet/utils/ui_utils.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'dart:typed_data';
 
 class StapleReportDrawer extends StatefulWidget {
@@ -57,10 +58,6 @@ class _StapleReportDrawerState extends State<StapleReportDrawer> {
       }
     } catch (_) {}
     return ['كل الورديات', 'الوردية الأولى', 'الوردية الثانية'];
-  }
-
-  String _normalizeString(String input) {
-    return input.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
   }
 
   @override
@@ -227,7 +224,7 @@ class _StapleReportDrawerState extends State<StapleReportDrawer> {
 
     final records = box.values
         .where((r) =>
-            _normalizeString(r.machineName) == _normalizeString(machineName) &&
+            normalizeArabicSearch(r.machineName) == normalizeArabicSearch(machineName) &&
             filterByShift(r))
         .map((e) {
       final json = e.toJson();

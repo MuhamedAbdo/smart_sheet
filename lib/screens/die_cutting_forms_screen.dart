@@ -10,6 +10,8 @@ import 'package:smart_sheet/widgets/qr_scanner_modal.dart';
 import 'package:smart_sheet/services/qr_print_service.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:smart_sheet/widgets/smart_sheet_card.dart';
+import 'package:smart_sheet/utils/arabic_search_helper.dart';
+import 'package:smart_sheet/widgets/single_decimal_formatter.dart';
 
 class DieCuttingFormsScreen extends StatefulWidget {
   const DieCuttingFormsScreen({super.key});
@@ -85,15 +87,11 @@ class _DieCuttingFormsScreenState extends State<DieCuttingFormsScreen> {
                         var forms = box.values.toList();
                         if (_searchQuery.isNotEmpty) {
                           forms = forms.where((f) {
-                            return f.formNumber
-                                    .toLowerCase()
-                                    .contains(_searchQuery) ||
-                                (f.customerName ?? '')
-                                    .toLowerCase()
-                                    .contains(_searchQuery) ||
-                                (f.itemName ?? '')
-                                    .toLowerCase()
-                                    .contains(_searchQuery);
+                            return smartSearchMatchAny(_searchQuery, [
+                              f.formNumber,
+                              f.customerName ?? '',
+                              f.itemName ?? '',
+                            ]);
                           }).toList();
                         }
                         if (forms.isEmpty) {
@@ -294,9 +292,11 @@ class _DieCuttingFormsScreenState extends State<DieCuttingFormsScreen> {
     var forms = box.values.toList();
     if (_searchQuery.isNotEmpty) {
       forms = forms.where((f) {
-        return f.formNumber.toLowerCase().contains(_searchQuery) ||
-            (f.customerName ?? '').toLowerCase().contains(_searchQuery) ||
-            (f.itemName ?? '').toLowerCase().contains(_searchQuery);
+        return smartSearchMatchAny(_searchQuery, [
+          f.formNumber,
+          f.customerName ?? '',
+          f.itemName ?? '',
+        ]);
       }).toList();
     }
     if (forms.isEmpty) {
@@ -791,12 +791,12 @@ class _DieCuttingFormDialogState extends State<_DieCuttingFormDialog> {
     final newForm = DieCuttingForm(
       id: formId,
       formNumber: _formNumberController.text.trim(),
-      length: double.tryParse(_lengthController.text) ?? 0.0,
-      width: double.tryParse(_widthController.text) ?? 0.0,
-      height: double.tryParse(_heightController.text) ?? 0.0,
-      sheetLength: double.tryParse(_sheetLengthController.text) ?? 0.0,
-      sheetWidth: double.tryParse(_sheetWidthController.text) ?? 0.0,
-      numberOfBoxes: double.tryParse(_numberOfBoxesController.text) ?? 0.0,
+      length: safeDouble(_lengthController.text),
+      width: safeDouble(_widthController.text),
+      height: safeDouble(_heightController.text),
+      sheetLength: safeDouble(_sheetLengthController.text),
+      sheetWidth: safeDouble(_sheetWidthController.text),
+      numberOfBoxes: safeDouble(_numberOfBoxesController.text),
       isSheet: _isSheet,
       shelfLocation: _shelfLocationController.text,
       customerName: _customerNameController.text,
@@ -1059,7 +1059,9 @@ class _DieCuttingFormDialogState extends State<_DieCuttingFormDialog> {
                   controller: _numberOfBoxesController,
                   decoration: const InputDecoration(
                       labelText: 'عدد العلب', border: OutlineInputBorder()),
-                  keyboardType: TextInputType.number,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: const [SingleDecimalFormatter()],
                 ),
                 const SizedBox(height: 10),
 
@@ -1102,6 +1104,7 @@ class _DieCuttingFormDialogState extends State<_DieCuttingFormDialog> {
               const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
         ),
         keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: const [SingleDecimalFormatter()],
       ),
     );
   }
