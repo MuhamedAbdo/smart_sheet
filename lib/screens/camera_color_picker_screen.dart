@@ -61,6 +61,11 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
       _formula =
           widget.initialFormula ?? ColorMixingEngine.inverseMix(_rgb!).formula;
       _initializing = false;
+    } else if (widget.initialImageBytes != null) {
+      _selectionImageBytes = Uint8List.fromList(widget.initialImageBytes!);
+      _selectionImage = img.decodeImage(_selectionImageBytes!);
+      _initializing = false;
+      if (_selectionImage == null) _error = 'تعذر قراءة الصورة';
     } else if (_isWindows) {
       _initializing = false;
     } else {
@@ -505,6 +510,19 @@ class _CameraColorPickerScreenState extends State<CameraColorPickerScreen> {
               setState(() => _formula = normalized);
             },
             child: const Text('ضبط النسب 100%'),
+          ),
+          const SizedBox(height: 8),
+          ElevatedButton(
+            onPressed: _rgb == null
+                ? null
+                : () {
+                    final res = ColorMixingEngine.inverseMix(_rgb!);
+                    setState(() {
+                      _formula = res.formula;
+                      _result = res;
+                    });
+                  },
+            child: const Text('استعادة المتوقع للمستهدف'),
           ),
           const SizedBox(height: 16),
           Row(

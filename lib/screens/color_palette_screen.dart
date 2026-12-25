@@ -57,12 +57,12 @@ class ColorPaletteScreen extends StatelessWidget {
             onPressed: () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const ColorVaultScreen())),
           ),
-          if (!Platform.isWindows) ...[
-            IconButton(
-              icon: const Icon(Icons.camera_alt),
-              onPressed: () => openCameraAndNavigateToDetail(context),
-            ),
-          ],
+           if (!Platform.isWindows) ...[
+             IconButton(
+               icon: const Icon(Icons.camera_alt),
+               onPressed: () => openCameraAndNavigateToDetail(context),
+             ),
+           ],
           // أيقونة التركيب اليدوي (نحنا مش عملينها دلوقتي، ممكن تضيفها لاحقًا)
           // IconButton(
           //   icon: const Icon(Icons.opacity),
