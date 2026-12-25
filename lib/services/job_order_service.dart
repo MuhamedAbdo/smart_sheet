@@ -440,6 +440,7 @@ class JobOrderService {
                         await generateNativePdf(data, format: format),
                     allowPrinting: true,
                     allowSharing: true,
+                    dynamicLayout: false,
                     canChangePageFormat: false,
                     initialPageFormat: PdfPageFormat.a4,
                     pdfFileName: 'job_order_${data.jobNumber}.pdf',
@@ -741,7 +742,13 @@ class JobOrderService {
                   "طلبية رقم :", data.jobNumber, boldStyle, regularStyle, true),
               _orderBoxRow(
                   "بتاريخ :",
-                  data.orderDate.isEmpty ? _today() : data.orderDate,
+                  data.orderDate.isNotEmpty
+                      ? data.orderDate
+                      : data.customerName.trim().isEmpty &&
+                              data.clientCode.trim().isEmpty &&
+                              data.items.isNotEmpty
+                          ? ''
+                          : _today(),
                   boldStyle,
                   regularStyle,
                   true),

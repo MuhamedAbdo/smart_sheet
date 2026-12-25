@@ -98,6 +98,7 @@ class _PdfPreviewScreenState extends State<PdfPreviewScreen>
         build: (format) => widget.buildPdf(format),
         allowPrinting: true,
         allowSharing: true,
+        dynamicLayout: false,
         canChangePageFormat: true,
         pageFormats: const <String, PdfPageFormat>{
           'A3': PdfPageFormat.a3,

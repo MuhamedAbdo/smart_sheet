@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive/hive.dart';
 import 'package:smart_sheet/color/color_mixing_engine.dart';
 import 'package:smart_sheet/main.dart' as app_main;
+import 'package:image/image.dart' as img;
 import 'package:smart_sheet/screens/camera_color_picker_screen.dart';
 import 'package:smart_sheet/screens/color_detail_screen.dart';
 import 'package:smart_sheet/screens/color_palette_screen.dart';
@@ -146,6 +148,64 @@ void main() {
       expect(capturedResult!.formula.m, equals(expectedNormalized.m));
       expect(capturedResult!.formula.y, equals(expectedNormalized.y));
       expect(capturedResult!.formula.k, equals(expectedNormalized.k));
+    },
+  );
+
+  testWidgets(
+    'CameraColorPickerScreen samples the image where the user moves the target',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(800, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final image = img.Image(width: 200, height: 100);
+      for (var y = 0; y < image.height; y++) {
+        for (var x = 0; x < image.width; x++) {
+          image.setPixelRgb(x, y, x < 100 ? 255 : 0, 0, x < 100 ? 0 : 255);
+        }
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CameraColorPickerScreen(
+            initialImageBytes: Uint8List.fromList(img.encodePng(image)),
+          ),
+        ),
+      );
+
+      expect(find.byIcon(Icons.close), findsOneWidget);
+      await tester.dragFrom(
+        tester.getCenter(find.byType(Image)),
+        const Offset(200, 0),
+      );
+      await tester.pump();
+      await tester.tap(find.text('تحديد اللون'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('RGB: 0, 0, 255'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'black K slider stays black and remains visible in dark mode',
+    (tester) async {
+      final darkTheme = ThemeData.dark();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: darkTheme,
+          home: CameraColorPickerScreen(
+            initialRgb: const [36, 33, 32],
+            initialFormula: CMYK(5, 5, 5, 96),
+          ),
+        ),
+      );
+
+      final label = tester.widget<Text>(find.text('K — أسود'));
+      final sliders = find.byType(Slider);
+      expect(label.style?.color, darkTheme.colorScheme.onSurface);
+      expect(tester.widget<Slider>(sliders.last).activeColor, Colors.black);
+      expect(find.byKey(const ValueKey('black-slider-contrast-track')),
+          findsOneWidget);
     },
   );
 

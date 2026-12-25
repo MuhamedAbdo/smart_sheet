@@ -396,7 +396,11 @@ class _ManualJobOrderDialogState extends State<ManualJobOrderDialog> {
       final data = JobOrderData(
         orderNumber: _orderNumberCtrl.text,
         jobNumber: _jobNumberCtrl.text,
-        orderDate: _issueDateCtrl.text,
+        orderDate: _clientNameCtrl.text.trim().isEmpty &&
+                _clientCodeCtrl.text.trim().isEmpty &&
+                items.isNotEmpty
+            ? ''
+            : _issueDateCtrl.text,
         createdBy: _createdByCtrl.text,
         customerName: _clientNameCtrl.text,
         clientCode: _clientCodeCtrl.text,

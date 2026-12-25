@@ -1,50 +1,59 @@
+import 'dart:convert';
 import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:pdf/pdf.dart';
 import 'package:smart_sheet/services/job_order_service.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('generateNativePdf generates Page 1 & 2 without Flex or Overflow errors and saves file', () async {
+  late Directory hiveDirectory;
+
+  setUp(() async {
+    hiveDirectory = await Directory.systemTemp.createTemp('smart_sheet_test_');
+    Hive.init(hiveDirectory.path);
+    await Hive.openBox('settings');
+  });
+
+  tearDown(() async {
+    await Hive.close();
+    await hiveDirectory.delete(recursive: true);
+  });
+
+  test('generateNativePdf preserves the selected A5 page format', () async {
     final data = JobOrderData(
       customerName: 'شركة الاختبار التجريبية',
       orderNumber: 'ORD-2026-001',
       items: [
         JobOrderItem(
-          productName: 'كرتونة تجريبية أولى',
+          productName: 'كرتونة تجريبية',
           productCode: 'COD-101',
           quantity: '5000',
-        ),
-        JobOrderItem(
-          productName: 'كرتونة تجريبية ثانية',
-          productCode: 'COD-102',
-          quantity: '3000',
         ),
       ],
     );
 
-    final stopwatch = Stopwatch()..start();
-    final pdfBytes = await JobOrderService.generateNativePdf(data);
-    stopwatch.stop();
+    final pdfBytes = await JobOrderService.generateNativePdf(
+      data,
+      format: PdfPageFormat.a5,
+    );
+    final pdfContent = latin1.decode(pdfBytes);
+    final pageBoxes = RegExp(
+      r'/MediaBox\s*\[\s*0\s+0\s+([\d.]+)\s+([\d.]+)\s*\]',
+    ).allMatches(pdfContent);
 
-    expect(pdfBytes, isNotNull);
-    expect(pdfBytes.isNotEmpty, isTrue);
-    
-    final file1 = File(r'd:\projects\smart_sheet\job_order_extracted.pdf');
-    await file1.writeAsBytes(pdfBytes);
-
-    try {
-      final file2 = File(r'C:\Users\MuhamedAbdo\Documents\job_order_extracted.pdf');
-      await file2.writeAsBytes(pdfBytes);
-      // ignore: avoid_print
-      print('Saved also to Documents folder.');
-    } catch (e) {
-      // ignore
+    expect(pageBoxes, hasLength(2));
+    for (final pageBox in pageBoxes) {
+      expect(
+        double.parse(pageBox.group(1)!),
+        closeTo(PdfPageFormat.a5.width, 0.01),
+      );
+      expect(
+        double.parse(pageBox.group(2)!),
+        closeTo(PdfPageFormat.a5.height, 0.01),
+      );
     }
-
-    // ignore: avoid_print
-    print('PDF generated successfully in ${stopwatch.elapsedMilliseconds} ms with ${pdfBytes.length} bytes.');
-    // ignore: avoid_print
-    print('Saved to: ${file1.absolute.path}');
   });
 }
