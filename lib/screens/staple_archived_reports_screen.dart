@@ -181,11 +181,19 @@ class _StapleArchivedReportsScreenState
 
           try {
             if (stapleArchiveToUpsert.isNotEmpty) {
-              await supabase
+              final cleanedStaple = stapleArchiveToUpsert
+                  .map((r) => Map<String, dynamic>.from(r)..remove('status'))
+                  .toList();
+              final res = await supabase
                   .from('staple_archived_reports')
-                  .upsert(stapleArchiveToUpsert);
+                  .upsert(cleanedStaple, onConflict: 'sync_id')
+                  .select();
+              if (res.isEmpty) {
+                throw Exception(
+                    'لم يرد Supabase أي صف بعد upsert أرشيف الدبوس');
+              }
               debugPrint(
-                  '✅ تم الرفع المباشر لـ ${stapleArchiveToUpsert.length} تسجيلة أرشيف (دبوس).');
+                  '✅ تم التحقق من الرفع المباشر لـ ${res.length} تسجيلة أرشيف (دبوس).');
             }
           } catch (e) {
             debugPrint(
@@ -228,21 +236,23 @@ class _StapleArchivedReportsScreenState
       entries = entries.where((e) {
         final data = e.value as Map;
         final report = data['data'] ?? data;
-        final clientName = normalizeArabicSearch(report['clientName']?.toString() ??
-            report['client_name']?.toString() ??
-            report['customerName']?.toString() ??
-            report['customer_name']?.toString() ??
-            '');
+        final clientName = normalizeArabicSearch(
+            report['clientName']?.toString() ??
+                report['client_name']?.toString() ??
+                report['customerName']?.toString() ??
+                report['customer_name']?.toString() ??
+                '');
         final productCode = normalizeArabicSearch(
             report['productCode']?.toString() ??
                 report['product_code']?.toString() ??
                 report['itemCode']?.toString() ??
                 report['item_code']?.toString() ??
                 '');
-        final productName = normalizeArabicSearch(report['product']?.toString() ??
-            report['itemName']?.toString() ??
-            report['item_name']?.toString() ??
-            '');
+        final productName = normalizeArabicSearch(
+            report['product']?.toString() ??
+                report['itemName']?.toString() ??
+                report['item_name']?.toString() ??
+                '');
         return clientName.contains(query) ||
             productCode.contains(query) ||
             productName.contains(query);

@@ -224,7 +224,11 @@ mixin ProductionSync on SyncServiceBase {
       await box.clear();
 
       if (res.isEmpty) {
-        debugPrint('⚠️ [Safe Pull] بيانات التقارير من السيرفر فارغة.');
+        debugPrint(
+            '⚠️ [Safe Pull] بيانات التقارير من السيرفر فارغة، استعادة البيانات المحلية (${tempMap.length} سجل).');
+        for (final entry in tempMap.entries) {
+          await box.put(entry.key, entry.value);
+        }
         return;
       }
 
@@ -282,10 +286,16 @@ mixin ProductionSync on SyncServiceBase {
           : await Hive.openBox<DieCuttingProductionReport>(
               'die_cutting_production_reports');
 
+      // ✅ حفظ نسخة مؤقتة لتفادي فقدان البيانات المحلية
+      final Map<dynamic, dynamic> tempMap = box.toMap();
       await box.clear();
 
       if (res.isEmpty) {
-        debugPrint('⚠️ [Safe Pull] بيانات التقارير (die_cutting) فارغة.');
+        debugPrint(
+            '⚠️ [Safe Pull] بيانات التقارير (die_cutting) فارغة، استعادة البيانات المحلية (${tempMap.length} سجل).');
+        for (final entry in tempMap.entries) {
+          await box.put(entry.key, entry.value);
+        }
         return;
       }
 
@@ -319,7 +329,14 @@ mixin ProductionSync on SyncServiceBase {
       final Map<dynamic, dynamic> tempMap = box.toMap();
       await box.clear();
 
-      if (res.isEmpty) return;
+      if (res.isEmpty) {
+        debugPrint(
+            '⚠️ [Safe Pull] بيانات التقارير (staple) فارغة، استعادة البيانات المحلية (${tempMap.length} سجل).');
+        for (final entry in tempMap.entries) {
+          await box.put(entry.key, entry.value);
+        }
+        return;
+      }
 
       for (final r in res) {
         final syncId = r['sync_id']?.toString() ?? r['id']?.toString();
@@ -359,35 +376,68 @@ mixin ProductionSync on SyncServiceBase {
           : await Hive.openBox('stapleArchive');
 
       // 1. Flexo
-      final flexoRes = await _supabase
-          .from('flexo_archived_reports')
-          .select()
-          .or('factory_id.eq.$factoryId,factory_id.is.null')
-          .order('date', ascending: false);
+      final flexoRes = <dynamic>[];
+      const pageSize = 1000;
+      var from = 0;
+      while (true) {
+        final page = await _supabase
+            .from('flexo_archived_reports')
+            .select()
+            .or('factory_id.eq.$factoryId,factory_id.is.null')
+            .order('date', ascending: false)
+            .range(from, from + pageSize - 1);
+        flexoRes.addAll(page);
+        if (page.length < pageSize) break;
+        from += pageSize;
+      }
       await _populateArchiveBox(flexoBox, flexoRes);
 
       // 2. Line
-      final lineRes = await _supabase
-          .from('line_archived_reports')
-          .select()
-          .or('factory_id.eq.$factoryId,factory_id.is.null')
-          .order('date', ascending: false);
+      final lineRes = <dynamic>[];
+      from = 0;
+      while (true) {
+        final page = await _supabase
+            .from('line_archived_reports')
+            .select()
+            .or('factory_id.eq.$factoryId,factory_id.is.null')
+            .order('date', ascending: false)
+            .range(from, from + pageSize - 1);
+        lineRes.addAll(page);
+        if (page.length < pageSize) break;
+        from += pageSize;
+      }
       await _populateArchiveBox(lineBox, lineRes);
 
       // 3. Crushing
-      final crushingRes = await _supabase
-          .from('die_cutting_archived_reports')
-          .select()
-          .or('factory_id.eq.$factoryId,factory_id.is.null')
-          .order('report_date', ascending: false);
+      final crushingRes = <dynamic>[];
+      from = 0;
+      while (true) {
+        final page = await _supabase
+            .from('die_cutting_archived_reports')
+            .select()
+            .or('factory_id.eq.$factoryId,factory_id.is.null')
+            .order('report_date', ascending: false)
+            .range(from, from + pageSize - 1);
+        crushingRes.addAll(page);
+        if (page.length < pageSize) break;
+        from += pageSize;
+      }
       await _populateArchiveBox(crushingBox, crushingRes, isCrushing: true);
 
       // 4. Staple
-      final stapleRes = await _supabase
-          .from('staple_archived_reports')
-          .select()
-          .or('factory_id.eq.$factoryId,factory_id.is.null')
-          .order('report_date', ascending: false);
+      final stapleRes = <dynamic>[];
+      from = 0;
+      while (true) {
+        final page = await _supabase
+            .from('staple_archived_reports')
+            .select()
+            .or('factory_id.eq.$factoryId,factory_id.is.null')
+            .order('report_date', ascending: false)
+            .range(from, from + pageSize - 1);
+        stapleRes.addAll(page);
+        if (page.length < pageSize) break;
+        from += pageSize;
+      }
       await _populateArchiveBox(stapleBox, stapleRes,
           isCrushing:
               true); // Using isCrushing: true to reuse the department injection logic if missing, but we'll adapt later if needed. Actually it's better to just pass isCrushing: false and ensure _reportToHive maps it. But let's check what staple_archived_reports has.
@@ -403,11 +453,32 @@ mixin ProductionSync on SyncServiceBase {
       {bool isCrushing = false}) async {
     // ✅ حفظ نسخة مؤقتة من الصندوق لتفادي فقدان البيانات المحلية (مثل الوزن) التي لا تخزن في السيرفر
     final Map<dynamic, dynamic> tempMap = targetBox.toMap();
+    final uniqueSyncIds = <dynamic>{};
+    var missingSyncIds = 0;
+    for (final r in res) {
+      if (r is! Map) continue;
+      final syncId = r['sync_id'] ?? r['id'];
+      if (syncId == null || syncId.toString().trim().isEmpty) {
+        missingSyncIds++;
+      } else {
+        uniqueSyncIds.add(syncId.toString());
+      }
+    }
+    debugPrint(
+        '📊 [Archive Pull] الصفوف=${res.length}, ids الفريدة=${uniqueSyncIds.length}, ids مفقودة=$missingSyncIds');
 
     // ✅ مسح الصندوق المحلي بالكامل لإزالة التقارير المحذوفة (Ghost Records)
     await targetBox.clear();
 
-    if (res.isEmpty) return;
+    // ✅ حماية: إذا كان السيرفر فارغاً، استعد البيانات المحلية لمنع فقدانها
+    if (res.isEmpty) {
+      debugPrint(
+          '⚠️ [Archive Safe Pull] السيرفر فارغ، استعادة البيانات المحلية (${tempMap.length} سجل).');
+      for (final entry in tempMap.entries) {
+        await targetBox.put(entry.key, entry.value);
+      }
+      return;
+    }
 
     for (final r in res) {
       // ✅ جدول die_cutting_archived_reports لا يحتوي على عمود department
@@ -1993,6 +2064,12 @@ mixin ProductionSync on SyncServiceBase {
       String table, List<Map<String, dynamic>> records) async {
     if (records.isEmpty) return;
 
+    if (table.endsWith('_archived_reports') || table == 'archived_reports') {
+      for (final r in records) {
+        r.remove('status');
+      }
+    }
+
     // إزالة الحقول غير الموجودة في جداول التكسير وتأكيد استخدام report_date بدلاً من date
     if (table == 'die_cutting_archived_reports' ||
         table == 'die_cutting_production_reports') {
@@ -2018,19 +2095,35 @@ mixin ProductionSync on SyncServiceBase {
     }
 
     try {
-      await _supabase.from(table).upsert(records, onConflict: 'sync_id');
+      final res = await _supabase
+          .from(table)
+          .upsert(records, onConflict: 'sync_id')
+          .select();
+      if (res.isEmpty) {
+        throw Exception(
+            'السيرفر قبل الرفع 2xx لكن لم يعِد أي صف مرفوع لجدول $table');
+      }
+      debugPrint(
+          '✅ [directPushAllReports] تم التحقق من ${res.length} صف في $table');
     } on PostgrestException catch (e) {
       if (e.code == '42P10' ||
           e.message.toLowerCase().contains('unique or exclusion constraint')) {
         debugPrint(
             '⚠️ [directPushAllReports] جدول $table لا يحتوي على قيد فريد لـ sync_id. المحاولة بـ id...');
-        await _supabase.from(table).upsert(records);
+        final res = await _supabase.from(table).upsert(records).select();
+        if (res.isEmpty) {
+          throw Exception(
+              'السيرفر قبل الرفع 2xx لكن لم يعِد أي صف مرفوع لجدول $table');
+        }
       } else if (e.code == 'PGRST204' ||
           e.code == '42703' ||
           e.message.toLowerCase().contains('column')) {
         debugPrint(
             '⚠️ [directPushAllReports] حقل غير موجود في جدول $table (${e.message})، جاري إزالة الأعمدة الاختيارية وإعادة الرفع...');
         for (var r in records) {
+          if (e.message.contains("'status'") || e.message.contains('status')) {
+            r.remove('status');
+          }
           if (e.message.contains('colors')) r.remove('colors');
           if (e.message.contains('department')) r.remove('department');
           if (e.message.contains('technician_id')) r.remove('technician_id');
@@ -2042,13 +2135,24 @@ mixin ProductionSync on SyncServiceBase {
           }
         }
         try {
-          await _supabase.from(table).upsert(records, onConflict: 'sync_id');
+          final res = await _supabase
+              .from(table)
+              .upsert(records, onConflict: 'sync_id')
+              .select();
+          if (res.isEmpty) {
+            throw Exception(
+                'السيرفر قبل الرفع الاحتياطي 2xx لكن لم يعِد أي صف لجدول $table');
+          }
         } on PostgrestException catch (fallbackErr) {
           if (fallbackErr.code == '42P10' ||
               fallbackErr.message
                   .toLowerCase()
                   .contains('unique or exclusion constraint')) {
-            await _supabase.from(table).upsert(records);
+            final res = await _supabase.from(table).upsert(records).select();
+            if (res.isEmpty) {
+              throw Exception(
+                  'السيرفر قبل الرفع الاحتياطي 2xx لكن لم يعِد أي صف لجدول $table');
+            }
           } else {
             rethrow;
           }

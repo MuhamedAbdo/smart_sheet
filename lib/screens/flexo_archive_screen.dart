@@ -237,18 +237,34 @@ class _FlexoArchiveScreenState extends State<FlexoArchiveScreen> {
 
           try {
             if (flexoArchiveToUpsert.isNotEmpty) {
-              await supabase
+              final cleanedFlexo = flexoArchiveToUpsert
+                  .map((r) => Map<String, dynamic>.from(r)..remove('status'))
+                  .toList();
+              final res = await supabase
                   .from('flexo_archived_reports')
-                  .upsert(flexoArchiveToUpsert);
+                  .upsert(cleanedFlexo, onConflict: 'sync_id')
+                  .select();
+              if (res.isEmpty) {
+                throw Exception(
+                    'لم يرد Supabase أي صف بعد upsert الأرشيف الفلكسو');
+              }
               debugPrint(
-                  '✅ تم الرفع المباشر لـ ${flexoArchiveToUpsert.length} تسجيلة أرشيف (فلكسو).');
+                  '✅ تم التحقق من الرفع المباشر لـ ${res.length} تسجيلة أرشيف (فلكسو).');
             }
             if (dieCuttingArchiveToUpsert.isNotEmpty) {
-              await supabase
+              final cleanedDieCutting = dieCuttingArchiveToUpsert
+                  .map((r) => Map<String, dynamic>.from(r)..remove('status'))
+                  .toList();
+              final res = await supabase
                   .from('die_cutting_archived_reports')
-                  .upsert(dieCuttingArchiveToUpsert);
+                  .upsert(cleanedDieCutting, onConflict: 'sync_id')
+                  .select();
+              if (res.isEmpty) {
+                throw Exception(
+                    'لم يرد Supabase أي صف بعد upsert أرشيف التكسير');
+              }
               debugPrint(
-                  '✅ تم الرفع المباشر لـ ${dieCuttingArchiveToUpsert.length} تسجيلة أرشيف (تكسير).');
+                  '✅ تم التحقق من الرفع المباشر لـ ${res.length} تسجيلة أرشيف (تكسير).');
             }
           } catch (e) {
             debugPrint(
@@ -303,21 +319,23 @@ class _FlexoArchiveScreenState extends State<FlexoArchiveScreen> {
       entries = entries.where((e) {
         final data = e.value as Map;
         final report = data['data'] ?? data;
-        final clientName = normalizeArabicSearch(report['clientName']?.toString() ??
-            report['client_name']?.toString() ??
-            report['customerName']?.toString() ??
-            report['customer_name']?.toString() ??
-            '');
+        final clientName = normalizeArabicSearch(
+            report['clientName']?.toString() ??
+                report['client_name']?.toString() ??
+                report['customerName']?.toString() ??
+                report['customer_name']?.toString() ??
+                '');
         final productCode = normalizeArabicSearch(
             report['productCode']?.toString() ??
                 report['product_code']?.toString() ??
                 report['itemCode']?.toString() ??
                 report['item_code']?.toString() ??
                 '');
-        final productName = normalizeArabicSearch(report['product']?.toString() ??
-            report['itemName']?.toString() ??
-            report['item_name']?.toString() ??
-            '');
+        final productName = normalizeArabicSearch(
+            report['product']?.toString() ??
+                report['itemName']?.toString() ??
+                report['item_name']?.toString() ??
+                '');
         return clientName.contains(query) ||
             productCode.contains(query) ||
             productName.contains(query);

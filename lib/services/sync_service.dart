@@ -475,6 +475,9 @@ class SyncService extends SyncServiceBase
     try {
       final box = await _ensureQueueBox();
       final cleanData = Map<String, dynamic>.from(data);
+      if (table.endsWith('_archived_reports') || table == 'archived_reports') {
+        cleanData.remove('status');
+      }
       // جداول قسم التكسير تستخدم report_date بدلاً من date، ولا تحتوي على عمود colors أو department في Supabase
       if (table == 'die_cutting_archived_reports' ||
           table == 'die_cutting_production_reports' ||
@@ -1205,6 +1208,12 @@ class SyncService extends SyncServiceBase
       result.remove('department');
       result.remove('shift_name');
       result.remove('shift');
+      result.remove('status');
+    }
+
+    // جداول الأرشيف لا تمتلك جميع حقول نماذج التقارير النشطة.
+    // منع إرسال status يسبب PGRST204 حتى قبل وصول آلية fallback.
+    if (table.endsWith('_archived_reports') || table == 'archived_reports') {
       result.remove('status');
     }
 
