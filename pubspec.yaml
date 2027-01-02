@@ -1,7 +1,7 @@
 name: smart_sheet
 description: تطبيق لإدارة خطوط إنتاج مصانع الكرتون - Smart Sheet
 publish_to: 'none'
-version: 0.1.1+2
+version: 1.0.0+3
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
