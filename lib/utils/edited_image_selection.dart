@@ -21,6 +21,18 @@ String localImagePathKey(String path) {
   return Platform.isWindows ? normalized.toLowerCase() : normalized;
 }
 
+/// تحقق أن [path] يقع داخل [directory] مع احترام حدود المسار
+/// (يتجنب مطابقات خاطئة مثل app_images2) وتوحيد حالة الأحرف على Windows.
+bool _isWithinDirectory(String path, String directory) {
+  var normalizedPath = p.normalize(p.absolute(path));
+  var normalizedDir = p.normalize(p.absolute(directory));
+  if (Platform.isWindows) {
+    normalizedPath = normalizedPath.toLowerCase();
+    normalizedDir = normalizedDir.toLowerCase();
+  }
+  return p.isWithin(normalizedDir, normalizedPath);
+}
+
 Future<EditedImageSelection> buildEditedImageSelection({
   required List<dynamic> selectedImages,
   required Map<String, String> existingReferencesByLocalPath,
@@ -76,7 +88,7 @@ Future<EditedImageSelection> buildEditedImageSelection({
       final appDir = await getApplicationDocumentsDirectory();
       final imageDirPath = p.join(appDir.path, 'app_images');
       final normalizedSource = p.normalize(p.absolute(localPath));
-      if (normalizedSource.startsWith(p.normalize(imageDirPath))) {
+      if (_isWithinDirectory(normalizedSource, imageDirPath)) {
         imagePaths.add(localPath);
         newlyCopiedImagePaths.add(localPath);
         selectedLocalImagePaths.add(localPath);

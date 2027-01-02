@@ -771,7 +771,13 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
       );
     }
 
-    final rawImages = data['imagePaths'] ?? data['image_paths'];
+    // imagePaths قد يكون غير List في سجلات قديمة/تالفة — نستخدم أول قائمة صالحة
+    // حتى لا تُفقد الصور كلها عند الحفظ.
+    final rawImageCandidates = [data['imagePaths'], data['image_paths']];
+    final rawImages = rawImageCandidates.firstWhere(
+      (candidate) => candidate is List,
+      orElse: () => null,
+    );
     if (rawImages is List) {
       for (final rawImage in rawImages) {
         final path = rawImage.toString();
@@ -945,6 +951,16 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
     }
   }
 
+  /// هل يجب تتبّع حذف/استبدال هذه الصورة سحابياً؟
+  /// نعم فقط للصور الموجودة مسبقاً (رابط بعيد أو ملف محلي قديم مسجّل).
+  /// الصور الملتقطة في هذه الجلسة لم تُسجَّل بعد في image_sync فلا حاجة لإلغائها.
+  bool _isPersistedImage(dynamic image) {
+    if (image is String) return image.startsWith('http');
+    if (image is! File) return false;
+    return _existingImageReferencesByPath
+        .containsKey(localImagePathKey(image.path));
+  }
+
   Future<void> _replaceImage(int index) async {
     if (_isProcessing) return;
     if (index < 0 || index >= _capturedImages.length) return;
@@ -985,11 +1001,7 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
 
       if (index >= _capturedImages.length) return;
       final oldImage = _capturedImages[index];
-      final isOldRemote = oldImage is String && oldImage.startsWith('http');
-      final isOldExistingLocal = oldImage is File &&
-          _existingImageReferencesByPath
-              .containsKey(localImagePathKey(oldImage.path));
-      if (isOldRemote || isOldExistingLocal) {
+      if (_isPersistedImage(oldImage)) {
         _pendingImageDeletions.add(oldImage);
       }
 
@@ -1247,7 +1259,9 @@ class _AddSheetSizeScreenState extends State<AddSheetSizeScreen> {
                                 final messenger = ScaffoldMessenger.of(context);
                                 setState(() {
                                   _capturedImages.removeAt(index);
-                                  _pendingImageDeletions.add(removedImage);
+                                  if (_isPersistedImage(removedImage)) {
+                                    _pendingImageDeletions.add(removedImage);
+                                  }
                                 });
 
                                 messenger.clearSnackBars();
