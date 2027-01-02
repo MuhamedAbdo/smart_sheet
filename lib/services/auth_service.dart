@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io' show Platform;
-import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:google_sign_in/google_sign_in.dart' as g_sign_in;
 import 'package:hive/hive.dart';
@@ -21,7 +20,7 @@ class AuthService extends ChangeNotifier {
   final SupabaseClient _supabaseClient = Supabase.instance.client;
   UserState _state = UserState.unauthenticated();
   final GlobalKey<NavigatorState> navigatorKey = appNavigatorKey;
-  StreamSubscription<Uri>? _windowsDeepLinkSubscription;
+  Future<void>? _windowsProtocolRegistrationFuture;
 
   UserState get state => _state;
   bool get isAuthenticated {
@@ -49,7 +48,13 @@ class AuthService extends ChangeNotifier {
     });
 
     if (!kIsWeb && Platform.isWindows) {
-      _initWindowsOAuthDeepLink();
+      unawaited(() async {
+        try {
+          await _ensureWindowsOAuthProtocolRegistration();
+        } catch (e) {
+          debugPrint('⚠️ تعذر تهيئة Windows OAuth protocol: $e');
+        }
+      }());
     }
 
     // تحقق من الجلسة الأولية عند التشغيل
@@ -57,45 +62,27 @@ class AuthService extends ChangeNotifier {
     _loadFactoryId();
   }
 
-  Future<void> _initWindowsOAuthDeepLink() async {
-    try {
-      await _ensureWindowsOAuthProtocolRegistration();
-
-      final appLinks = AppLinks();
-      final initialLink = await appLinks.getInitialLink();
-      if (initialLink != null) {
-        await _handleWindowsOAuthCallback(initialLink);
-      }
-
-      await _windowsDeepLinkSubscription?.cancel();
-      _windowsDeepLinkSubscription = appLinks.uriLinkStream.listen((uri) {
-        unawaited(_handleWindowsOAuthCallback(uri));
-      });
-    } catch (e) {
-      debugPrint('⚠️ تعذر تهيئة Windows OAuth deep link: $e');
-    }
-  }
-
   Future<void> _ensureWindowsOAuthProtocolRegistration() async {
-    final exePath = Platform.resolvedExecutable;
-    final command = '"$exePath" "%1"';
+    if (_windowsProtocolRegistrationFuture != null) {
+      await _windowsProtocolRegistrationFuture!;
+      return;
+    }
 
-    await registerSmartSheetUrlProtocol(command);
-  }
+    final registration = () async {
+      final exePath = Platform.resolvedExecutable;
+      final command = '"$exePath" "%1"';
+      await registerSmartSheetUrlProtocol(command);
+    }();
 
-  Future<void> _handleWindowsOAuthCallback(Uri uri) async {
-    if (uri.scheme != 'smartsheet' || uri.host != 'login-callback') return;
+    _windowsProtocolRegistrationFuture = registration;
 
     try {
-      await _supabaseClient.auth.getSessionFromUrl(uri);
-      _state = _state.copyWith(isLoading: false, errorMessage: null);
-      notifyListeners();
-    } catch (e) {
-      _state = _state.copyWith(
-        isLoading: false,
-        errorMessage: 'فشل إكمال تسجيل الدخول عبر Google: $e',
-      );
-      notifyListeners();
+      await registration;
+    } catch (_) {
+      if (identical(_windowsProtocolRegistrationFuture, registration)) {
+        _windowsProtocolRegistrationFuture = null;
+      }
+      rethrow;
     }
   }
 
@@ -983,6 +970,8 @@ class AuthService extends ChangeNotifier {
   }
 
   Future<void> _signInWithGoogleWindows() async {
+    await _ensureWindowsOAuthProtocolRegistration();
+
     // فتح متصفح الويندوز الافتراضي للتسجيل
     await _supabaseClient.auth
         .signInWithOAuth(
@@ -1369,11 +1358,6 @@ class AuthService extends ChangeNotifier {
     }
   }
 
-  @override
-  void dispose() {
-    unawaited(_windowsDeepLinkSubscription?.cancel());
-    super.dispose();
-  }
 
   /// 🔓 فك ارتباط الجهاز بالمصنع الحالي (مسح factory_id محلياً ومن السيرفر)
   Future<void> unlinkFactory() async {
