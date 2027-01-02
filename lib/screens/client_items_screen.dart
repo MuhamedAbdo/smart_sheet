@@ -723,7 +723,11 @@ class _ClientItemsScreenState extends State<ClientItemsScreen> {
         'product': dataFromCard['productName'] ?? dataFromCard['product'] ?? '',
         'productName':
             dataFromCard['productName'] ?? dataFromCard['product'] ?? '',
-        'productCode': dataFromCard['productCode'] ?? '',
+        'productCode': dataFromCard['productCode'] ??
+            dataFromCard['product_code'] ??
+            dataFromCard['itemCode'] ??
+            dataFromCard['item_code'] ??
+            '',
         'dimensions': {
           'length': dataFromCard['length']?.toString() ?? '',
           'width': dataFromCard['width']?.toString() ?? '',

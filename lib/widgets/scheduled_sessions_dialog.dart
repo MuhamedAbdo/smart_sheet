@@ -13,7 +13,8 @@ class ScheduledSessionsDialog extends StatefulWidget {
   const ScheduledSessionsDialog({super.key, required this.department});
 
   @override
-  State<ScheduledSessionsDialog> createState() => _ScheduledSessionsDialogState();
+  State<ScheduledSessionsDialog> createState() =>
+      _ScheduledSessionsDialogState();
 }
 
 class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
@@ -35,7 +36,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
           decoration: BoxDecoration(
             color: isDark
                 ? const Color(0xFF1E293B)
-                : theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.3),
+                : theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: 0.3),
             borderRadius: BorderRadius.circular(24.0),
           ),
           child: ConstrainedBox(
@@ -47,8 +49,10 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                 Container(
                   padding: const EdgeInsets.all(16),
                   decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF0F172A) : Colors.blue.shade50,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                    color:
+                        isDark ? const Color(0xFF0F172A) : Colors.blue.shade50,
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(24)),
                   ),
                   child: Row(
                     children: [
@@ -58,7 +62,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                           color: Colors.blue.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(10),
                         ),
-                        child: const Icon(Icons.schedule, color: Colors.blue, size: 22),
+                        child: const Icon(Icons.schedule,
+                            color: Colors.blue, size: 22),
                       ),
                       const SizedBox(width: 12),
                       Text(
@@ -79,36 +84,39 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                 // Content
                 Expanded(
                   child: ValueListenableBuilder(
-                    valueListenable: Hive.box<LiveSession>('flexo_live_sessions').listenable(),
-                      builder: (context, Box<LiveSession> box, _) {
-                        final scheduledSessions = box.values
-                            .where((s) => s.status == 'scheduled')
-                            .where((s) {
-                              if (widget.department == 'production_line') {
-                                return s.department == 'production_line';
-                              } else if (widget.department == 'crushing' ||
-                                  widget.department == 'die_cutting') {
-                                return s.department == 'crushing' ||
-                                    s.department == 'die_cutting';
-                              } else if (widget.department == 'staples' ||
-                                  widget.department == 'staple') {
-                                return s.department == 'staples' ||
-                                    s.department == 'staple';
-                              } else if (widget.department == 'flexo') {
-                                return s.department == 'flexo' || s.department == null;
-                              } else {
-                                return s.department == widget.department;
-                              }
-                            })
-                            .toList()
-                          ..sort((a, b) => b.startTime.compareTo(a.startTime));
+                    valueListenable:
+                        Hive.box<LiveSession>('flexo_live_sessions')
+                            .listenable(),
+                    builder: (context, Box<LiveSession> box, _) {
+                      final scheduledSessions = box.values
+                          .where((s) => s.status == 'scheduled')
+                          .where((s) {
+                        if (widget.department == 'production_line') {
+                          return s.department == 'production_line';
+                        } else if (widget.department == 'crushing' ||
+                            widget.department == 'die_cutting') {
+                          return s.department == 'crushing' ||
+                              s.department == 'die_cutting';
+                        } else if (widget.department == 'staples' ||
+                            widget.department == 'staple') {
+                          return s.department == 'staples' ||
+                              s.department == 'staple';
+                        } else if (widget.department == 'flexo') {
+                          return s.department == 'flexo' ||
+                              s.department == null;
+                        } else {
+                          return s.department == widget.department;
+                        }
+                      }).toList()
+                        ..sort((a, b) => b.startTime.compareTo(a.startTime));
 
                       if (scheduledSessions.isEmpty) {
                         return Center(
                           child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             children: [
-                              Icon(Icons.schedule_outlined, size: 64, color: Colors.grey.shade400),
+                              Icon(Icons.schedule_outlined,
+                                  size: 64, color: Colors.grey.shade400),
                               const SizedBox(height: 16),
                               Text(
                                 'لا توجد أوردرات مجدولة',
@@ -151,7 +159,13 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
     );
   }
 
-  Widget _buildSessionCard(BuildContext context, LiveSession session, bool isDark) {
+  String _safeValue(String value) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty || trimmed.toLowerCase() == 'null' ? '—' : trimmed;
+  }
+
+  Widget _buildSessionCard(
+      BuildContext context, LiveSession session, bool isDark) {
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
       elevation: 2,
@@ -164,7 +178,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
             Row(
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   decoration: BoxDecoration(
                     color: Colors.blue.withValues(alpha: 0.12),
                     borderRadius: BorderRadius.circular(8),
@@ -200,24 +215,31 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                 ),
               ],
             ),
+            _buildInfoRow(
+                '🏷️ كود الصنف', _safeValue(session.productCode), isDark),
             const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
-                  child: _buildInfoRow('🔢 أمر التشغيل', session.orderNumber, isDark),
+                  child: _buildInfoRow(
+                      '🔢 أمر التشغيل', session.orderNumber, isDark),
                 ),
                 Expanded(
-                  child: _buildInfoRow('👨‍🔧 الفني', session.technicianName, isDark),
+                  child: _buildInfoRow(
+                      '👨‍🔧 الفني', session.technicianName, isDark),
                 ),
               ],
             ),
-            if (session.formNumber != null && session.formNumber!.isNotEmpty) ...[
+            if (session.formNumber != null &&
+                session.formNumber!.isNotEmpty) ...[
               const SizedBox(height: 8),
               _buildInfoRow('📋 رقم الفورمة', session.formNumber!, isDark),
             ],
-            if (session.crewMembers != null && session.crewMembers!.isNotEmpty) ...[
+            if (session.crewMembers != null &&
+                session.crewMembers!.isNotEmpty) ...[
               const SizedBox(height: 8),
-              _buildInfoRow('👥 الطاقم', session.crewMembers!.join('، '), isDark),
+              _buildInfoRow(
+                  '👥 الطاقم', session.crewMembers!.join('، '), isDark),
             ],
             const SizedBox(height: 16),
             Row(
@@ -228,7 +250,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                       backgroundColor: Colors.green,
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     icon: const Icon(Icons.play_arrow, size: 18),
                     label: const Text('بدء الآن'),
@@ -242,7 +265,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
                       foregroundColor: Colors.red,
                       side: BorderSide(color: Colors.red.shade300),
                       padding: const EdgeInsets.symmetric(vertical: 12),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12)),
                     ),
                     icon: const Icon(Icons.delete_outline, size: 18),
                     label: const Text('حذف'),
@@ -284,11 +308,12 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
     );
   }
 
-  Future<void> _startScheduledSession(BuildContext context, LiveSession session) async {
+  Future<void> _startScheduledSession(
+      BuildContext context, LiveSession session) async {
     // التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة
     final liveBox = Hive.box<LiveSession>('flexo_live_sessions');
-    final isAlreadyRunning = liveBox.values.any((s) =>
-        s.machineName == session.machineName && s.isRunning);
+    final isAlreadyRunning = liveBox.values
+        .any((s) => s.machineName == session.machineName && s.isRunning);
 
     if (isAlreadyRunning) {
       UIUtils.showInfoSnackBar(
@@ -326,7 +351,8 @@ class _ScheduledSessionsDialogState extends State<ScheduledSessionsDialog> {
     }
   }
 
-  Future<void> _deleteScheduledSession(BuildContext context, LiveSession session) async {
+  Future<void> _deleteScheduledSession(
+      BuildContext context, LiveSession session) async {
     UIUtils.showDeleteConfirmation(
       context: context,
       title: 'حذف الأوردر المجدول',

@@ -100,6 +100,11 @@ class _SessionCardState extends State<SessionCard> {
     return "$hours:$minutes:$seconds";
   }
 
+  String _safeText(String value) {
+    final trimmed = value.trim();
+    return trimmed.isEmpty || trimmed.toLowerCase() == 'null' ? '—' : trimmed;
+  }
+
   @override
   Widget build(BuildContext context) {
     final bool isPaused = !widget.session.isRunning;
@@ -203,6 +208,8 @@ class _SessionCardState extends State<SessionCard> {
                   Icons.person, "العميل: ${widget.session.clientName}"),
               _buildInfoRow(Icons.category_outlined,
                   "الصنف: ${widget.session.productName}"),
+              _buildInfoRow(Icons.qr_code,
+                  "كود الصنف: ${_safeText(widget.session.productCode)}"),
               _buildInfoRow(
                   Icons.numbers, "أمر: ${widget.session.orderNumber}"),
               InkWell(

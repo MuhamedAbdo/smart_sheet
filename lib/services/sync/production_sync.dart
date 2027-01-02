@@ -324,7 +324,7 @@ mixin ProductionSync on SyncServiceBase {
       for (final r in res) {
         final syncId = r['sync_id']?.toString() ?? r['id']?.toString();
         if (syncId == null) continue;
-        
+
         Map<String, dynamic> updatedData = Map<String, dynamic>.from(r);
         final existing = tempMap[syncId];
         if (existing != null) {
@@ -388,7 +388,9 @@ mixin ProductionSync on SyncServiceBase {
           .select()
           .or('factory_id.eq.$factoryId,factory_id.is.null')
           .order('report_date', ascending: false);
-      await _populateArchiveBox(stapleBox, stapleRes, isCrushing: true); // Using isCrushing: true to reuse the department injection logic if missing, but we'll adapt later if needed. Actually it's better to just pass isCrushing: false and ensure _reportToHive maps it. But let's check what staple_archived_reports has. 
+      await _populateArchiveBox(stapleBox, stapleRes,
+          isCrushing:
+              true); // Using isCrushing: true to reuse the department injection logic if missing, but we'll adapt later if needed. Actually it's better to just pass isCrushing: false and ensure _reportToHive maps it. But let's check what staple_archived_reports has.
       // Wait, let's just pass it as isCrushing: true to ensure 'report_date' is parsed correctly. Let's fix that below.
 
       debugPrint('✅ ProductionSync: تم استرجاع تقارير الأرشيف الموزعة بنجاح.');
@@ -858,7 +860,9 @@ mixin ProductionSync on SyncServiceBase {
     try {
       final isDelete = payload.eventType == PostgresChangeEvent.delete;
       Map<String, dynamic> record = isDelete
-          ? (payload.oldRecord.isNotEmpty ? payload.oldRecord : payload.newRecord)
+          ? (payload.oldRecord.isNotEmpty
+              ? payload.oldRecord
+              : payload.newRecord)
           : payload.newRecord;
 
       if (record.isEmpty) return;
@@ -866,9 +870,10 @@ mixin ProductionSync on SyncServiceBase {
       if (!isDelete && recordFactoryId != myFactoryId) return;
 
       if (!Hive.isBoxOpen('staple_production_reports_box')) return;
-      final box = Hive.box<StapleProductionReport>('staple_production_reports_box');
+      final box =
+          Hive.box<StapleProductionReport>('staple_production_reports_box');
       final syncId = record['sync_id']?.toString() ?? record['id']?.toString();
-      
+
       if (isDelete) {
         final payloadSyncId = record['sync_id']?.toString();
         final payloadId = record['id']?.toString();
@@ -882,11 +887,12 @@ mixin ProductionSync on SyncServiceBase {
           await box.delete(payloadId);
           deleted = true;
         }
-        
+
         if (!deleted) {
           final keysToRemove = box.keys.where((k) {
             final existing = box.get(k);
-            return existing != null && (existing.id == payloadSyncId || existing.id == payloadId);
+            return existing != null &&
+                (existing.id == payloadSyncId || existing.id == payloadId);
           }).toList();
           for (var k in keysToRemove) {
             await box.delete(k);
@@ -907,9 +913,11 @@ mixin ProductionSync on SyncServiceBase {
         if (payload.eventType == PostgresChangeEvent.insert) {
           final machineName = record['machine_name']?.toString() ?? '';
           final clientName = record['client_name']?.toString() ??
-              record['customer_name']?.toString() ?? '';
+              record['customer_name']?.toString() ??
+              '';
           final productName = record['product_name']?.toString() ??
-              record['item_name']?.toString() ?? '';
+              record['item_name']?.toString() ??
+              '';
           _recordRecentProductionReport(
             machineName: machineName,
             clientName: clientName,
@@ -1191,18 +1199,20 @@ mixin ProductionSync on SyncServiceBase {
             const title = "📊 تقرير إنتاج جديد (انتهى أوردر)";
             final bodyParts = <String>[
               if (machineName.trim().isNotEmpty) "الماكينة: $machineName",
-              if (clientName.toString().trim().isNotEmpty) "العميل: $clientName",
+              if (clientName.toString().trim().isNotEmpty)
+                "العميل: $clientName",
               if (productName.trim().isNotEmpty) "الصنف: $productName",
               if (quantity.trim().isNotEmpty) "الكمية: $quantity",
             ];
             final body = bodyParts.isNotEmpty
                 ? bodyParts.join(' | ')
                 : "تم إضافة تقرير إنتاج جديد";
-            final dept = record['department']?.toString().trim().isNotEmpty == true
-                ? record['department'].toString().trim()
-                : (tableName == 'line_production_reports'
-                    ? 'production_line'
-                    : 'flexo');
+            final dept =
+                record['department']?.toString().trim().isNotEmpty == true
+                    ? record['department'].toString().trim()
+                    : (tableName == 'line_production_reports'
+                        ? 'production_line'
+                        : 'flexo');
             final payloadData = <String, dynamic>{
               'table_name': tableName,
               'event_type': 'INSERT',
@@ -1528,19 +1538,10 @@ mixin ProductionSync on SyncServiceBase {
               (session.paperLayers == null || session.paperLayers!.isEmpty) &&
                   (existingSession.paperLayers != null &&
                       existingSession.paperLayers!.isNotEmpty);
-          if (keepLayers) {
-            session = LiveSession(
-              id: session.id,
-              machineName: session.machineName,
-              clientName: session.clientName,
-              productName: session.productName,
-              productCode: session.productCode,
-              orderNumber: session.orderNumber,
-              technicianName: session.technicianName,
-              startTime: session.startTime,
-              downtimeIntervals: session.downtimeIntervals,
-              isRunning: session.isRunning,
-              lastStateChange: session.lastStateChange,
+          final keepProductCode = session.productCode.trim().isEmpty &&
+              existingSession.productCode.trim().isNotEmpty;
+          if (keepLayers || keepProductCode) {
+            session = session.copyWith(
               dimensions: session.dimensions ?? existingSession.dimensions,
               isSheet: session.isSheet ?? existingSession.isSheet,
               imagePaths: session.imagePaths ?? existingSession.imagePaths,
@@ -1551,7 +1552,8 @@ mixin ProductionSync on SyncServiceBase {
                   session.technicianId ?? existingSession.technicianId,
               department: session.department ?? existingSession.department,
               shift: session.shift ?? existingSession.shift,
-              paperLayers: existingSession.paperLayers,
+              paperLayers: keepLayers ? existingSession.paperLayers : null,
+              productCode: keepProductCode ? existingSession.productCode : null,
             );
           }
         }

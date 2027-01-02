@@ -176,7 +176,9 @@ class LiveSession extends HiveObject {
 
   static DateTime _parseDate(String? dateStr) {
     if (dateStr == null || dateStr.isEmpty) return ServerTimeService.nowUtc;
-    if (!dateStr.endsWith('Z') && !dateStr.contains('+') && !dateStr.contains('-')) {
+    if (!dateStr.endsWith('Z') &&
+        !dateStr.contains('+') &&
+        !dateStr.contains('-')) {
       dateStr += 'Z';
     }
     return DateTime.tryParse(dateStr)?.toUtc() ?? ServerTimeService.nowUtc;
@@ -234,24 +236,36 @@ class LiveSession extends HiveObject {
       machineName: json['machine_name']?.toString() ?? '',
       clientName: json['client_name']?.toString() ?? '',
       productName: json['product_name']?.toString() ?? '',
-      productCode: json['product_code']?.toString() ?? '',
+      productCode: json['product_code']?.toString() ??
+          json['productCode']?.toString() ??
+          json['item_code']?.toString() ??
+          json['itemCode']?.toString() ??
+          '',
       orderNumber: json['order_number']?.toString() ?? '',
       technicianName: json['technician_name']?.toString() ?? '',
       startTime: _parseDate(json['start_time']?.toString()),
       downtimeIntervals: intervals,
       isRunning: json['is_running'] ?? true,
       lastStateChange: _parseDate(json['last_state_change']?.toString()),
-      dimensions: json['dimensions'] is Map ? Map<String, dynamic>.from(json['dimensions']) : null,
+      dimensions: json['dimensions'] is Map
+          ? Map<String, dynamic>.from(json['dimensions'])
+          : null,
       isSheet: json['is_sheet'],
-      imagePaths: json['image_paths'] != null ? List<String>.from(json['image_paths']) : null,
+      imagePaths: json['image_paths'] != null
+          ? List<String>.from(json['image_paths'])
+          : null,
       factoryId: json['factory_id']?.toString(),
       createdByDeviceId: json['created_by_device_id']?.toString(),
-      technicianId: json['technician_id']?.toString() ?? json['technicianId']?.toString(),
+      technicianId:
+          json['technician_id']?.toString() ?? json['technicianId']?.toString(),
       department: dept,
       shift: json['shift']?.toString(),
       paperLayers: rawLayers != null ? List<String>.from(rawLayers) : null,
-      formNumber: json['formNumber']?.toString() ?? json['form_number']?.toString(),
-      crewMembers: json['crew_members'] != null ? List<String>.from(json['crew_members']) : null,
+      formNumber:
+          json['formNumber']?.toString() ?? json['form_number']?.toString(),
+      crewMembers: json['crew_members'] != null
+          ? List<String>.from(json['crew_members'])
+          : null,
       status: json['status']?.toString() ?? 'pending',
     );
   }
