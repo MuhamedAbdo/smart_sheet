@@ -7,6 +7,8 @@ import 'package:smart_sheet/models/live_session.dart';
 import 'package:uuid/uuid.dart';
 import 'package:smart_sheet/services/sync_service.dart';
 import 'package:smart_sheet/services/server_time_service.dart';
+import 'package:smart_sheet/utils/shift_utils.dart';
+import 'package:smart_sheet/widgets/shift_picker_field.dart';
 
 class StartStapleJobScreen extends StatefulWidget {
   final Map<String, dynamic>? initialData;
@@ -22,6 +24,7 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
 
   String? _selectedMachine;
   String? _selectedTechnician;
+  String? _selectedShiftName;
 
   final TextEditingController _customerController = TextEditingController();
   final TextEditingController _itemController = TextEditingController();
@@ -33,6 +36,7 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedShiftName = ShiftUtils.currentShiftName();
     if (widget.initialData != null) {
       _customerController.text =
           widget.initialData!['clientName']?.toString() ?? '';
@@ -40,6 +44,14 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
           widget.initialData!['productName']?.toString() ?? '';
       _itemCodeController.text =
           widget.initialData!['productCode']?.toString() ?? '';
+      final initialShift = widget.initialData!['shift']?.toString() ??
+          widget.initialData!['shiftName']?.toString() ??
+          widget.initialData!['shift_name']?.toString();
+      if (initialShift != null &&
+          initialShift.isNotEmpty &&
+          initialShift.toLowerCase() != 'null') {
+        _selectedShiftName = initialShift;
+      }
     }
   }
 
@@ -107,6 +119,7 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
         crewMembers:
             _selectedCrewMembers.isNotEmpty ? _selectedCrewMembers : null,
         department: 'staples',
+        shift: _selectedShiftName,
         dimensions: () {
           final d = Map<String, dynamic>.from(
               widget.initialData?['dimensions'] ?? {});
@@ -555,6 +568,14 @@ class _StartStapleJobScreenState extends State<StartStapleJobScreen> {
                         icon: Icons.assignment,
                         isNumber: true,
                         isRequired: false),
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16.0),
+                      child: ShiftPickerField(
+                        value: _selectedShiftName,
+                        onChanged: (val) =>
+                            setState(() => _selectedShiftName = val),
+                      ),
+                    ),
                     _buildDropdown(
                       label: 'اسم الفني (رئيسي)',
                       value: _selectedTechnician,

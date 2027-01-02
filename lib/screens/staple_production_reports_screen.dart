@@ -15,6 +15,7 @@ import 'package:smart_sheet/utils/archive_rbac_logic.dart';
 import 'package:smart_sheet/utils/auth_helper.dart';
 import 'package:smart_sheet/models/worker_model.dart';
 import 'package:smart_sheet/models/staple_production_report.dart';
+import 'package:smart_sheet/widgets/scheduled_sessions_dialog.dart';
 import 'package:smart_sheet/screens/staple_archived_reports_screen.dart'
     as smart_sheet;
 
@@ -743,6 +744,41 @@ class _StapleProductionReportsScreenState
                                       builder: (context) =>
                                           const StartStapleJobScreen(),
                                     ),
+                                  );
+                                },
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Card(
+                              elevation: 0,
+                              color: isDarkMode
+                                  ? const Color(0xFF1E293B)
+                                  : Colors.blue.shade50,
+                              shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(16)),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor: Colors.blue.shade700,
+                                  child: const Icon(Icons.schedule_rounded,
+                                      color: Colors.white),
+                                ),
+                                title: const Text('الأوردرات المجدولة ⏰',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold)),
+                                subtitle: const Text(
+                                    'عرض وإدارة الأوردرات المجدولة محلياً.'),
+                                onTap: () {
+                                  Navigator.pop(context);
+                                  showModalBottomSheet(
+                                    context: context,
+                                    isScrollControlled: true,
+                                    shape: const RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.vertical(
+                                          top: Radius.circular(20)),
+                                    ),
+                                    builder: (context) =>
+                                        const ScheduledSessionsDialog(
+                                            department: 'staples'),
                                   );
                                 },
                               ),

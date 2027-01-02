@@ -12,6 +12,8 @@ import 'package:smart_sheet/utils/ui_utils.dart';
 import 'package:smart_sheet/utils/device_manager.dart'; // استيراد DeviceManager
 import 'package:smart_sheet/utils/worker_utils.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
+import 'package:smart_sheet/utils/shift_utils.dart';
+import 'package:smart_sheet/widgets/shift_picker_field.dart';
 import 'package:uuid/uuid.dart'; // استيراد مكتبة الـ UUID
 
 class StartSessionDialog extends StatefulWidget {
@@ -35,11 +37,13 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
   final notesController = TextEditingController();
   String _productState = 'مطبوع';
   String? selectedMachine;
+  String? _selectedShiftName;
   List<String> selectedCrewMembers = [];
 
   @override
   void initState() {
     super.initState();
+    _selectedShiftName = ShiftUtils.currentShiftName();
     if (widget.initialData != null) {
       clientController.text =
           widget.initialData!['clientName']?.toString() ?? '';
@@ -56,6 +60,14 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
       _productState = widget.initialData!['productState']?.toString() ??
           widget.initialData!['product_state']?.toString() ??
           'مطبوع';
+      final initialShift = widget.initialData!['shift']?.toString() ??
+          widget.initialData!['shiftName']?.toString() ??
+          widget.initialData!['shift_name']?.toString();
+      if (initialShift != null &&
+          initialShift.isNotEmpty &&
+          initialShift.toLowerCase() != 'null') {
+        _selectedShiftName = initialShift;
+      }
     }
   }
 
@@ -81,18 +93,16 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
 
     // ✅ التحقق من عدم وجود جلسة قيد التشغيل لنفس الماكينة (فقط للبدء الفوري)
     if (!isScheduled) {
-      final liveBoxCheck =
-          Hive.isBoxOpen('flexo_live_sessions')
-              ? Hive.box<LiveSession>('flexo_live_sessions')
-              : await Hive.openBox<LiveSession>('flexo_live_sessions');
+      final liveBoxCheck = Hive.isBoxOpen('flexo_live_sessions')
+          ? Hive.box<LiveSession>('flexo_live_sessions')
+          : await Hive.openBox<LiveSession>('flexo_live_sessions');
 
-      final isAlreadyRunning = liveBoxCheck.values.any((s) =>
-          s.machineName == selectedMachine && s.isRunning);
+      final isAlreadyRunning = liveBoxCheck.values
+          .any((s) => s.machineName == selectedMachine && s.isRunning);
 
       if (isAlreadyRunning) {
         UIUtils.showInfoSnackBar(
-            message:
-                'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
+            message: 'لا يمكن البدء: الماكينة قيد التشغيل حالياً في جلسة أخرى',
             backgroundColor: Colors.red);
         return;
       }
@@ -146,27 +156,24 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
       downtimeIntervals: [],
       lastStateChange: ServerTimeService.nowUtc,
       dimensions: () {
-        final d = Map<String, dynamic>.from(
-            widget.initialData?['dimensions'] ?? {});
+        final d =
+            Map<String, dynamic>.from(widget.initialData?['dimensions'] ?? {});
         d['notes'] = notesController.text.trim();
         d['product_state'] = _productState;
         d['productState'] = _productState;
         return d;
       }(),
       isSheet: widget.initialData?['isSheet'] ?? false,
-      imagePaths: List<String>.from(
-          widget.initialData?['imagePaths'] ?? []),
+      imagePaths: List<String>.from(widget.initialData?['imagePaths'] ?? []),
       factoryId: fId,
       createdByDeviceId: deviceId,
       technicianId: techId,
       department: widget.department,
-      formNumber:
-          formNumberController.text.trim().isNotEmpty
-              ? formNumberController.text.trim()
-              : null,
-      crewMembers: selectedCrewMembers.isNotEmpty
-          ? selectedCrewMembers
+      shift: _selectedShiftName,
+      formNumber: formNumberController.text.trim().isNotEmpty
+          ? formNumberController.text.trim()
           : null,
+      crewMembers: selectedCrewMembers.isNotEmpty ? selectedCrewMembers : null,
       status: isScheduled ? 'scheduled' : 'pending',
       isRunning: isScheduled ? false : true,
     );
@@ -385,6 +392,12 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
                       const SizedBox(height: 8),
                       _buildCrewMembersSelector(),
                     ],
+                    const SizedBox(height: 8),
+                    ShiftPickerField(
+                      value: _selectedShiftName,
+                      onChanged: (val) =>
+                          setState(() => _selectedShiftName = val),
+                    ),
                     const SizedBox(height: 24),
                     Row(
                       children: [

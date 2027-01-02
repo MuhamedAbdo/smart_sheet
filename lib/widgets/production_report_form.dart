@@ -202,8 +202,9 @@ class _FlexoProductionReportFormState extends State<FlexoProductionReportForm> {
     if (_selectedTechnicianName != null && _selectedTechnicianName!.isEmpty) {
       _selectedTechnicianName = null;
     }
-    _selectedShiftName =
-        data['shiftName']?.toString() ?? data['shift_name']?.toString();
+    _selectedShiftName = data['shiftName']?.toString() ??
+        data['shift_name']?.toString() ??
+        data['shift']?.toString();
     if (_selectedShiftName != null && _selectedShiftName!.isEmpty) {
       _selectedShiftName = null;
     }
