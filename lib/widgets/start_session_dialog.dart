@@ -475,7 +475,11 @@ class _StartSessionDialogState extends State<StartSessionDialog> {
             textController
                 .addListener(() => controller.text = textController.text);
             return _buildSimpleField(
-                textController, 'الفني (رئيسي)', Icons.engineering,
+                textController,
+                widget.department == 'production_line'
+                    ? 'الفني المسؤول'
+                    : 'الفني (رئيسي)',
+                Icons.engineering,
                 focusNode: focusNode);
           },
         );

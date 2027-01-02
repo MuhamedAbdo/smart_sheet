@@ -14,6 +14,7 @@ import 'package:smart_sheet/utils/arabic_search_helper.dart';
 import 'package:smart_sheet/utils/device_manager.dart';
 import 'package:smart_sheet/utils/permission_helper.dart';
 import 'package:smart_sheet/utils/shift_utils.dart';
+import 'package:smart_sheet/utils/worker_utils.dart';
 import 'package:smart_sheet/widgets/shift_picker_field.dart';
 
 class StartProductionSessionScreen extends StatefulWidget {
@@ -284,7 +285,7 @@ class _StartProductionSessionScreenState
       child: Scaffold(
         appBar: AppBar(
           title: const Text(
-            '🚀 بدء تشغيل خط الإنتاج',
+            '🚀 بدء تشغيل أوردر جديد',
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           centerTitle: true,
@@ -314,12 +315,6 @@ class _StartProductionSessionScreenState
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        const Text(
-                          '🚀 بدء تشغيل أوردر جديد',
-                          style: TextStyle(
-                              fontSize: 20, fontWeight: FontWeight.bold),
-                          textAlign: TextAlign.center,
-                        ),
                         const SizedBox(height: 16),
                         _buildMachineDropdown(),
                         const SizedBox(height: 8),
@@ -448,16 +443,21 @@ class _StartProductionSessionScreenState
     );
   }
 
-  // ─── حقل الفني الرئيسي (Autocomplete من عمال خط الإنتاج) ───
+  // ─── حقل الفني المسؤول (Autocomplete من عمال خط الإنتاج) ───
   Widget _buildWorkerSuggestField(TextEditingController controller) {
     List<String> workerNames = [];
     if (Hive.isBoxOpen('workers_production')) {
-      workerNames = Hive.box<Worker>('workers_production')
-          .values
-          .where((w) => !w.isTerminated && w.status != 'terminated')
-          .map((w) => w.name)
-          .toSet()
-          .toList();
+      final sortedWorkers = WorkerUtils.sortWorkers(
+        Hive.box<Worker>('workers_production')
+            .values
+            .where((w) => !w.isTerminated && w.status != 'terminated')
+            .toList(),
+        'production_line',
+      );
+      final seen = <String>{};
+      for (final w in sortedWorkers) {
+        if (seen.add(w.name)) workerNames.add(w.name);
+      }
     }
     return Autocomplete<String>(
       optionsBuilder: (TextEditingValue textEditingValue) {
@@ -486,7 +486,7 @@ class _StartProductionSessionScreenState
                   : Colors.black87,
               fontSize: 14),
           decoration:
-              _fieldDecoration('الفني (رئيسي)', icon: Icons.engineering),
+              _fieldDecoration('الفني المسؤول', icon: Icons.engineering),
         );
       },
     );
@@ -498,10 +498,13 @@ class _StartProductionSessionScreenState
       onTap: () async {
         List<Worker> sortedWorkers = [];
         if (Hive.isBoxOpen('workers_production')) {
-          sortedWorkers = Hive.box<Worker>('workers_production')
-              .values
-              .where((w) => !w.isTerminated && w.status != 'terminated')
-              .toList();
+          sortedWorkers = WorkerUtils.sortWorkers(
+            Hive.box<Worker>('workers_production')
+                .values
+                .where((w) => !w.isTerminated && w.status != 'terminated')
+                .toList(),
+            'production_line',
+          );
         }
 
         await showDialog(
@@ -521,7 +524,7 @@ class _StartProductionSessionScreenState
                         final worker = sortedWorkers[index];
                         final isSelected =
                             _selectedCrewMembers.contains(worker.name);
-                        return CheckboxListTile(
+                        final tile = CheckboxListTile(
                           title: Text('${worker.name} (${worker.job})',
                               style: const TextStyle(fontFamily: 'Cairo')),
                           value: isSelected,
@@ -535,6 +538,28 @@ class _StartProductionSessionScreenState
                             });
                           },
                         );
+
+                        if (index > 0) {
+                          final prevWorker = sortedWorkers[index - 1];
+                          if (prevWorker.department == 'production_line' &&
+                              worker.department != 'production_line') {
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Divider(thickness: 2),
+                                const Padding(
+                                  padding: EdgeInsets.symmetric(vertical: 8.0),
+                                  child: Text('باقي أقسام المصنع',
+                                      style: TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          color: Colors.grey)),
+                                ),
+                                tile,
+                              ],
+                            );
+                          }
+                        }
+                        return tile;
                       },
                     ),
                   ),

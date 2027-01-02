@@ -20,6 +20,13 @@ class WorkerUtils {
       workers.removeWhere((w) => w.isTerminated || w.status == 'terminated');
     }
 
+    return sortWorkers(workers, currentDepartment);
+  }
+
+  /// ترتيب قائمة عمال معطاة بنفس منطق [getSortedWorkers]:
+  /// القسم الحالي أولاً، ثم الدور (مشرف، رئيس قسم، فني، مساعد، عامل)
+  static List<Worker> sortWorkers(
+      List<Worker> workers, String currentDepartment) {
     // خريطة ترتيب الأدوار (الرقم الأقل = أولوية أعلى)
     final rolePriority = {
       'مشرف': 1,
